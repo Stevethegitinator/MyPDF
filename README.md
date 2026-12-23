@@ -23,8 +23,13 @@ for PDF files.
 
 - **Create** blank documents, or PDFs from images.
 - **Edit** with text, tables, images, signatures, drawing, shapes, highlights,
-  links and white out. Edit text covers an existing line and puts matching text
-  on top. Form fields can be filled in.
+  links and white out. Form fields can be filled in.
+- **Edit PDF** changes what is already on a page: click text, a picture or a
+  table. Pictures can be moved, resized, rotated, flipped, cropped or replaced.
+  Tables get editable cells, rows and columns. Drag a box around a table that has
+  no grid lines.
+- **Export tables** to an Excel file (File menu, one sheet per table), or copy one
+  into Google Sheets.
 - **Organise**: merge, split, reorder, rotate, duplicate, delete, extract.
 - **Finish** with a watermark, page numbers, headers and footers.
 - **Redact**, protect with a password (AES-256), and recognise text in scans.
@@ -34,9 +39,11 @@ for PDF files.
 
 - **Redact** removes content for good: pages with redactions are saved as
   pictures with the marked areas painted out, and form fields, bookmarks and the
-  document title are not carried over. **White out** and **Edit text** only
+  document title are not carried over. **White out** and **Edit PDF** only
   cover the original, which stays in the file.
 - Digital signatures already in a PDF stop being valid once it is saved again.
+- Edit PDF works on photos and other pictures, but not on logos drawn with lines
+  and curves. Merged table cells are split, with the text kept in the first.
 - Text recognition is English only.
 - Text in scripts such as Chinese or Arabic, and emoji, is saved as a picture.
 
@@ -48,6 +55,8 @@ for PDF files.
 | `js/items.js` | Measuring, laying out and showing added items |
 | `js/export.js` | Writing the PDF, redaction, forms, zip |
 | `js/viewer.js` | Page view, editing gestures, form filling |
+| `js/detect.js` | Finding pictures and tables in a page, making them editable |
+| `js/tables.js` | Table changes, Excel and Sheets export |
 | `js/pages.js`, `js/panel.js`, `js/dialogs.js`, `js/main.js` | Interface |
 | `sw.js`, `manifest.webmanifest` | Offline use and installing |
 | `vendor/` | pdf.js, pdf-lib, fontkit, tesseract.js; see `tools/build-vendor.mjs` |

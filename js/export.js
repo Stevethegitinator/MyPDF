@@ -43,11 +43,25 @@ function makeResources(out) {
       if (!kit) { out.registerFontkit(fontkit); kit = true; }
       return once(fonts, file, () => out.embedFont(fromBase64(PDF_FONTS[file]), { subset: false }));
     },
-    image(id) {
-      const a = App.assets.get(id);
-      return once(images, id, () => (a.kind === 'jpg' ? out.embedJpg(a.bytes) : out.embedPng(a.bytes)));
+    /** Cropped pictures are cut for real, so the hidden part is not in the file. */
+    image({ asset, crop }) {
+      const a = App.assets.get(asset);
+      return once(images, asset + (crop ? JSON.stringify(crop) : ''), async () => {
+        const bytes = crop ? await croppedBytes(a, crop) : a.bytes;
+        return a.kind === 'jpg' ? out.embedJpg(bytes) : out.embedPng(bytes);
+      });
     },
   };
+}
+
+async function croppedBytes(a, crop) {
+  const img = new Image();
+  img.src = a.url;
+  await img.decode();
+  const w = img.naturalWidth || a.w, hh = img.naturalHeight || a.h;
+  const c = h('canvas', { width: Math.max(1, Math.round(w * crop.w)), height: Math.max(1, Math.round(hh * crop.h)) });
+  c.getContext('2d').drawImage(img, -w * crop.x, -hh * crop.y, w, hh);
+  return new Uint8Array(await (await canvasBlob(c, a.kind === 'jpg' ? 'image/jpeg' : 'image/png', 0.95)).arrayBuffer());
 }
 
 /** Text that no bundled font covers (emoji, Chinese, Arabic...) becomes a small picture. */
@@ -92,7 +106,10 @@ async function drawItem(out, res, page, it) {
       }
       break;
     }
-    case 'image': page.drawImage(await res.image(it.asset), { x: 0, y: -it.h, width: it.w, height: it.h, opacity }); break;
+    case 'image':
+      if (it.flipX || it.flipY) page.pushOperators(L.concatTransformationMatrix(it.flipX ? -1 : 1, 0, 0, it.flipY ? -1 : 1, it.flipX ? it.w : 0, it.flipY ? -it.h : 0));
+      page.drawImage(await res.image(it), { x: 0, y: -it.h, width: it.w, height: it.h, opacity });
+      break;
     case 'whiteout': box(it.fill); break;
     case 'highlight': box(it.color, { blendMode: L.BlendMode.Multiply }); break;
     case 'rect': if (it.fill || it.strokeW) page.drawRectangle({ x: 0, y: -it.h, width: it.w, height: it.h, ...fill, ...stroke }); break;
@@ -112,10 +129,10 @@ async function drawItem(out, res, page, it) {
         if (bg) page.drawRectangle({ x: 0, y: -(y + row.h), width: it.w, height: row.h, color: rgbOf(bg), opacity });
         let x = 0;
         for (const [c, lines] of row.cells.entries()) {
-          const o = { ...row.style, color: it.color, opacity };
+          const o = { ...row.style, opacity }, lh = tableLine(it), pad = it.pad ?? CELL_PAD;
           for (const [i, line] of lines.entries()) {
             const w = Metrics.width(line, o);
-            await drawLine(out, res, page, line, o, alignX(it.align, x + CELL_PAD, colW[c] - CELL_PAD * 2, w), y + CELL_PAD + i * it.size * CELL_LH, it.size * CELL_LH, w);
+            await drawLine(out, res, page, line, o, alignX(tableAlign(it, c), x + pad, colW[c] - pad * 2, w), y + row.tops[c] + i * lh, lh, w);
           }
           x += colW[c];
         }
@@ -126,7 +143,7 @@ async function drawItem(out, res, page, it) {
         let p = 0;
         for (const r of [{ h: 0 }, ...rows]) { p += r.h; rule(0, p, it.w, p); }
         p = 0;
-        for (const w of [0, ...colW]) { p += w; rule(p, 0, p, H); }
+        if (it.rules !== 'rows') for (const w of [0, ...colW]) { p += w; rule(p, 0, p, H); }
       }
       break;
     }
@@ -469,7 +486,7 @@ async function buildPdf(pages, { flatten = false, ignoreRedactions = false, secu
 const CRC = Uint32Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; });
 function crc32(b) { let c = ~0; for (const x of b) c = CRC[(c ^ x) & 255] ^ (c >>> 8); return ~c >>> 0; }
 /** Stores files uncompressed: PDFs and images are compressed already. */
-function zip(files) {
+function zip(files, type = 'application/zip') {
   const parts = [], dir = [];
   let offset = 0;
   for (const { name, bytes } of files) {
@@ -491,5 +508,5 @@ function zip(files) {
   const end = new DataView(new ArrayBuffer(22));
   end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
   end.setUint32(12, size, true); end.setUint32(16, offset, true);
-  return new Blob([...parts, ...dir, new Uint8Array(end.buffer)], { type: 'application/zip' });
+  return new Blob([...parts, ...dir, new Uint8Array(end.buffer)], { type });
 }

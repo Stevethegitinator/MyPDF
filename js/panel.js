@@ -9,14 +9,14 @@ const Panel = {
   key: null,
   render() {
     const root = $('#panel-body'), sel = selection();
-    const type = sel ? sel.item.type : ['select', 'edittext'].includes(App.tool) ? 'doc' : App.tool;
-    const key = `${type}|${App.selected}`, focus = document.activeElement;
+    const type = sel ? sel.item.type : App.tool === 'select' ? 'doc' : App.tool;
+    const cell = App.editing?.cell, key = `${type}|${App.selected}|${cell ? `${cell.r},${cell.c}` : ''}|${App.cropping}`, focus = document.activeElement;
     const typing = root.contains(focus) && focus.matches('input:not([type=checkbox]), textarea');
     if (typing && key === this.key) return;
     const fk = root.contains(focus) && focus.dataset.k;
     const top = root.scrollTop, same = key === this.key;
     this.key = key;
-    $('#panel-title').textContent = { doc: 'Document', text: 'Text', image: 'Image', table: 'Table', ink: 'Pen', highlight: 'Highlight', rect: 'Rectangle', ellipse: 'Ellipse', line: 'Line', arrow: 'Arrow', link: 'Link', whiteout: 'White out', redact: 'Redact' }[type];
+    $('#panel-title').textContent = { doc: 'Document', edit: 'Edit PDF', tablearea: 'Mark a table', text: 'Text', image: 'Image', table: 'Table', ink: 'Pen', highlight: 'Highlight', rect: 'Rectangle', ellipse: 'Ellipse', line: 'Line', arrow: 'Arrow', link: 'Link', whiteout: 'White out', redact: 'Redact' }[type];
     root.replaceChildren(...(type === 'doc' ? this.doc() : this.item(type, sel)).filter(Boolean));
     if (same) root.scrollTop = top;
     if (fk) [...root.querySelectorAll('[data-k]')].find((e) => e.dataset.k === fk)?.focus();
@@ -29,7 +29,7 @@ const Panel = {
       if (sel && type in App.defaults && type !== 'link') Object.assign(App.defaults[type], clone(props));
       if (!sel) { run(); this.render(); } else if (App.editing) { run(); App.editing.restyle(); this.render(); } else change(run, key && `${o.id}${key}`);
     };
-    const colour = (label, prop) => field(label, h('input', { type: 'color', value: o[prop] || '#ffffff', oninput: (e) => set({ [prop]: e.target.value }, prop) }), 'row');
+    const colour = (label, prop) => field(label, h('input', { type: 'color', value: o[prop] || (prop === 'headerColor' && o.color) || '#ffffff', oninput: (e) => set({ [prop]: e.target.value }, prop) }), 'row');
     const optional = (label, prop, fallback) => h('div', { class: 'pair' }, check(label, !!o[prop], (on) => set({ [prop]: on ? fallback : null })), o[prop] && h('input', { type: 'color', 'aria-label': `${label} colour`, value: o[prop], oninput: (e) => set({ [prop]: e.target.value }, prop) }));
     const num = (label, prop, min, max, step = 1) => field(label, h('input', { type: 'number', min, max, step, value: Math.round(o[prop] * 100) / 100, oninput: (e) => { const v = parseFloat(e.target.value); if (v >= min && v <= max) set({ [prop]: v }, prop); } }), 'row');
     const opacity = () => field('Opacity', h('input', { type: 'range', min: 0.05, max: 1, step: 0.05, value: o.opacity ?? 1, oninput: (e) => set({ opacity: Number(e.target.value) }, 'opacity') }));
@@ -43,7 +43,27 @@ const Panel = {
       out.push(font(), num('Size', 'size', 4, 400), h('div', { class: 'seg', role: 'group', 'aria-label': 'Style' }, styleBtn('bold', '<b>B</b>', 'Bold'), styleBtn('italic', '<i>I</i>', 'Italic'), styleBtn('underline', '<u>U</u>', 'Underline')),
         align(), colour('Colour', 'color'), optional('Background', 'bg', '#fff6c9'), num('Line spacing', 'lh', 0.8, 3, 0.1), opacity());
       if (sel) out.push(note('Double-click the text to edit it.'));
-    } else if (type === 'image') out.push(opacity(), note('Hold Shift while resizing to stretch.'));
+    } else if (type === 'image' && sel) {
+      const b = (ic, label, fn, on) => h('button', { type: 'button', class: `icon-btn ${on ? 'on' : ''}`, title: label, 'aria-label': label, 'aria-pressed': on === undefined ? null : String(on), 'data-k': label, html: icon(ic), onclick: fn });
+      const edit = (fn, key) => change(() => fn(o), key && `${o.id}${key}`);
+      const side = (label, prop, other) => field(label, h('input', { type: 'number', min: 4, max: 5000, value: Math.round(o[prop]), oninput: (e) => { const v = Number(e.target.value); if (v >= 4 && v <= 5000) edit(() => { const f = v / o[prop]; if (prop === 'w') setSize(o, v, o.h * f, 0, 0); else setSize(o, o.w * f, v, 0, 0); }, other); } }));
+      if (App.cropping) {
+        out.push(note('Drag the edges to choose the part to keep.'), h('button', { type: 'button', class: 'btn primary', onclick: () => cropImage(false) }, 'Done'),
+          h('button', { type: 'button', class: 'btn', onclick: () => edit(uncrop) }, 'Show whole picture'));
+        return out;
+      }
+      out.push(h('div', { class: 'tools-row' }, b('rotateleft', 'Rotate left', () => edit(() => { o.rot = ((o.rot || 0) + 270) % 360; })), b('rotate', 'Rotate right', () => edit(() => { o.rot = ((o.rot || 0) + 90) % 360; })),
+        b('fliph', 'Flip left to right', () => edit(() => { o.flipX = !o.flipX; }), !!o.flipX), b('flipv', 'Flip top to bottom', () => edit(() => { o.flipY = !o.flipY; }), !!o.flipY)),
+      h('button', { type: 'button', class: 'btn', onclick: () => cropImage(true) }, h('span', { html: icon('crop'), style: { display: 'grid' } }), 'Crop'),
+      h('button', { type: 'button', class: 'btn', onclick: replaceImage }, 'Replace picture'),
+      h('div', { class: 'two' }, side('Width', 'w', 'size'), side('Height', 'h', 'size')),
+      field('Angle', h('input', { type: 'number', min: -360, max: 360, value: Math.round(o.rot || 0), oninput: (e) => { if (e.target.value !== '' && Math.abs(e.target.value) <= 360) set({ rot: (Number(e.target.value) + 360) % 360 }, 'rot'); } }), 'row'),
+      opacity(), note('Drag a corner to resize. Hold Shift to stretch.'));
+    } else if (type === 'edit') {
+      out.push(note('Click any text, picture or table on the page to change it.'), h('h3', {}, 'Table not outlined?'), note('Tables without grid lines need marking. Drag a box around the table and its rows and columns are worked out for you.'),
+        h('button', { type: 'button', class: 'btn', onclick: () => setTool('tablearea') }, 'Mark a table'),
+        note('The original stays in the file, hidden underneath. To remove something private, use Redact.'));
+    } else if (type === 'tablearea') out.push(note('Drag a box around the table. For a scan, run Recognise text first.'));
     else if (type === 'ink') out.push(colour('Colour', 'color'), num('Thickness', 'strokeW', 0.5, 40, 0.5), opacity());
     else if (type === 'highlight') out.push(colour('Colour', 'color'), opacity());
     else if (type === 'rect' || type === 'ellipse') out.push(colour('Outline', 'stroke'), num('Outline width', 'strokeW', 0, 40, 0.5), optional('Fill', 'fill', '#dfeee9'), opacity());
@@ -57,12 +77,24 @@ const Panel = {
         out.push(field('Web or email address', url), field('Or go to page', h('select', { 'data-k': 'lp', onchange: (e) => set({ page: e.target.value || null, url: '' }) }, options([['', 'None'], ...App.doc.pages.map((p, i) => [p.id, `Page ${i + 1}`])], o.page || ''))));
       }
     } else if (type === 'table' && sel) {
-      const cols = (n) => set({ cells: o.cells.map((r) => (n > 0 ? [...r, ''] : r.slice(0, -1))), cols: (() => { const c = n > 0 ? [...o.cols, 1 / o.cols.length] : o.cols.slice(0, -1); const t = c.reduce((a, b) => a + b, 0); return c.map((x) => x / t); })() });
-      const rows = (n) => set({ cells: n > 0 ? [...o.cells, Array(o.cols.length).fill('')] : o.cells.slice(0, -1) });
+      const mut = (fn) => { if (App.editing) { fn(); App.editing.restyle(); this.key = null; this.render(); } else change(() => { fn(); fitItem(o); }); };
+      const cols = (n) => mut(() => (n > 0 ? Tbl.insertCol(o, o.cols.length) : Tbl.deleteCol(o, o.cols.length - 1)));
+      const rows = (n) => mut(() => (n > 0 ? Tbl.insertRow(o, o.cells.length) : Tbl.deleteRow(o, o.cells.length - 1)));
+      const at = App.editing?.cell;
+      const act = (label, fn, off) => h('button', { type: 'button', class: 'btn', 'data-k': label, disabled: off, onclick: () => mut(fn) }, label);
+      const go = (r, c) => App.editing.moveTo(r, c);
+      if (at) {
+        out.push(h('h3', {}, `Row ${at.r + 1}, column ${at.c + 1}`), h('div', { class: 'cell-tools' },
+          act('Row above', () => { Tbl.insertRow(o, at.r); }), act('Row below', () => { Tbl.insertRow(o, at.r + 1); go(at.r + 1, at.c); }),
+          act('Column left', () => { Tbl.insertCol(o, at.c); }), act('Column right', () => { Tbl.insertCol(o, at.c + 1); go(at.r, at.c + 1); }),
+          act('Delete row', () => Tbl.deleteRow(o, at.r), o.cells.length < 2), act('Delete column', () => Tbl.deleteCol(o, at.c), o.cols.length < 2)));
+      }
+      const tableAligner = () => { const now = at ? tableAlign(o, at.c) : o.colAlign ? null : o.align; return h('div', { class: 'seg', role: 'group', 'aria-label': at ? 'Align this column' : 'Align all columns' }, ['left', 'center', 'right'].map((a) => h('button', { type: 'button', 'data-k': a, class: now === a ? 'on' : '', 'aria-pressed': String(now === a), onclick: () => mut(() => { if (at) { o.colAlign ||= o.cols.map(() => o.align); o.colAlign[at.c] = a; } else { o.align = a; delete o.colAlign; } }) }, { left: 'Left', center: 'Centre', right: 'Right' }[a]))); };
       const step = (label, n, fn) => h('div', { class: 'field row' }, h('span', {}, label), h('div', { class: 'stepper' }, h('button', { type: 'button', 'data-k': `${label}-`, 'aria-label': `Remove last ${label.slice(0, -1).toLowerCase()}`, disabled: n <= 1, html: icon('minus'), onclick: () => fn(-1) }), h('output', {}, n), h('button', { type: 'button', 'data-k': `${label}+`, 'aria-label': `Add ${label.slice(0, -1).toLowerCase()}`, html: icon('plus'), onclick: () => fn(1) })));
-      out.push(note('Double-click a cell to type. Tab moves on, and cells copied from a spreadsheet paste straight in.'), step('Rows', o.cells.length, rows), step('Columns', o.cols.length, cols),
-        check('Header row', o.header, (v) => set({ header: v })), o.header && colour('Header colour', 'headerBg'), check('Shade alternate rows', o.zebra, (v) => set({ zebra: v })),
-        font(), num('Text size', 'size', 4, 72), align(), colour('Text colour', 'color'), colour('Border', 'stroke'), num('Border width', 'strokeW', 0, 10, 0.25), optional('Background', 'bg', '#ffffff'), opacity());
+      out.push(h('button', { type: 'button', class: 'btn', onclick: downloadTable }, 'Download for Excel'), h('button', { type: 'button', class: 'btn', onclick: copyTable }, 'Copy for Google Sheets'),
+        !at && note('Double-click a cell to type or to add and remove rows and columns around it. Drag the lines to resize.'), step('Rows', o.cells.length, rows), step('Columns', o.cols.length, cols),
+        check('Header row', o.header, (v) => set({ header: v })), o.header && colour('Header colour', 'headerBg'), o.header && colour('Header text', 'headerColor'), check('Shade alternate rows', o.zebra, (v) => mut(() => { o.zebra = v; o.rowOpts?.forEach((r) => { delete r.bg; }); })),
+        font(), num('Text size', 'size', 4, 72), tableAligner(), colour('Text colour', 'color'), colour('Border', 'stroke'), num('Border width', 'strokeW', 0, 10, 0.25), optional('Background', 'bg', '#ffffff'), opacity());
     }
     if (sel) {
       const b = (ic, label, fn) => h('button', { type: 'button', class: 'icon-btn', title: label, 'aria-label': label, 'data-k': label, html: icon(ic), onclick: fn });
@@ -93,6 +125,39 @@ const Panel = {
     ];
   },
 };
+
+/* ---------- pictures ---------- */
+/** The kept part as it looks on the page: flipping swaps its sides. */
+function shownCrop(it) {
+  const c = it.crop || { x: 0, y: 0, w: 1, h: 1 };
+  return { ...c, x: it.flipX ? 1 - c.x - c.w : c.x, y: it.flipY ? 1 - c.y - c.h : c.y };
+}
+function setCrop(it, c) {
+  c = { ...c, x: it.flipX ? 1 - c.x - c.w : c.x, y: it.flipY ? 1 - c.y - c.h : c.y };
+  if (c.w > 0.9995 && c.h > 0.9995) delete it.crop; else it.crop = c;
+}
+function uncrop(it) {
+  if (!it.crop) return;
+  const c = shownCrop(it), W = it.w / c.w, H = it.h / c.h;
+  const [dx, dy] = rotVec((0.5 - c.x - c.w / 2) * W, (0.5 - c.y - c.h / 2) * H, it.rot || 0);
+  it.x += it.w / 2 + dx - W / 2; it.y += it.h / 2 + dy - H / 2; it.w = W; it.h = H;
+  delete it.crop;
+}
+function cropImage(on) { App.cropping = on ? App.selected : null; refresh(); }
+async function replaceImage() {
+  const s = selection(), [f] = await pickFiles('image/*', false);
+  if (!f || !s) return;
+  try {
+    const asset = await addImageAsset(f), a = App.assets.get(asset);
+    change(() => { // same place, fitted inside the old picture's space
+      const it = findItem(s.item.id)?.item;
+      if (!it) return;
+      const k = Math.min(it.w / a.w, it.h / a.h);
+      setSize(it, a.w * k, a.h * k, 0, 0);
+      it.asset = asset; delete it.crop; delete it.flipX; delete it.flipY;
+    });
+  } catch (e) { toast(e.message, 'error'); }
+}
 
 /* ---------- item commands ---------- */
 function insertItem(it, center = true) {

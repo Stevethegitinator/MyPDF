@@ -144,18 +144,26 @@ const Viewer = {
     Forms.render(v, page);
     this.renderText(v, page);
   },
-  /** Transparent, selectable copy of the page text. In "Edit text" the lines become targets. */
+  /** Transparent, selectable copy of the page text. With "Edit PDF" its lines, pictures and tables become targets. */
   async renderText(v, page) {
-    const key = `${page.src}|${page.idx}|${page.rot}|${page.ocr}|${App.tool === 'edittext'}`;
+    const key = `${page.src}|${page.idx}|${page.rot}|${page.ocr}|${App.tool === 'edit' ? page.items.length : ''}|${App.tool === 'edit'}`;
     if (v.textFor === key) return;
     v.textFor = key;
     const runs = await pageRuns(page).catch(() => []);
     const words = page.ocr ? App.assets.get(page.ocr).words.map((w) => ({ ...w, str: `${w.t} `, family: 'sans-serif' })) : [];
     if (v.textFor !== key) return;
-    if (App.tool === 'edittext') {
-      const lines = [...groupLines(runs), ...groupLines(words.map((w) => ({ ...w, size: w.h, base: w.y + w.h, str: w.t })))].filter((l) => !l.rot);
-      v.text.replaceChildren(...lines.map((l) => h('button', { class: 'line-target', 'aria-label': `Edit “${l.str}”`, title: 'Edit this text', style: { left: `${l.x - 2}px`, top: `${l.y - 1}px`, width: `${l.w + 4}px`, height: `${l.h + 2}px` }, onclick: () => replaceLine(page, v, l) })));
-      if (!lines.length && page.id === App.current) toastOnce('No editable text here. For a scan, run Recognise text first.');
+    if (App.tool === 'edit') {
+      const [{ images }, tables] = await Promise.all([pageGraphics(page), findTables(page)]).catch((e) => { console.warn('Page objects', e); return [{ images: [] }, []]; });
+      if (v.textFor !== key) return;
+      const lines = [...groupLines(runs), ...groupLines(words.map((w) => ({ ...w, size: w.h, base: w.y + w.h, str: w.t })))].filter((l) => !l.rot && !isCovered(page, l) && !tables.some((t) => overlaps({ x: l.x + l.w / 2, y: l.y + l.h / 2, w: 0, h: 0 }, t)));
+      // A scan is one big picture: once its words are known, those are what you want to click.
+      const pictures = images.filter((i) => !isCovered(page, bounds(i)) && !(lines.length && i.w * i.h > page.w * page.h * 0.85));
+      const target = (cls, label, b, onclick) => h('button', { class: `line-target ${cls}`, 'aria-label': label, title: label, style: { left: `${b.x}px`, top: `${b.y}px`, width: `${b.w}px`, height: `${b.h}px`, transform: b.rot ? `rotate(${b.rot}deg)` : '' }, onclick });
+      v.text.replaceChildren(
+        ...pictures.map((i) => target('picture', 'Edit this picture', i, () => liftImage(page, v, i))),
+        ...tables.map((t) => target('whole', 'Edit this table', t, (e) => liftTable(page, v, t, e.detail ? this.point(v, e) : null))),
+        ...lines.map((l) => target('', `Edit “${l.str}”`, { x: l.x - 2, y: l.y - 1, w: l.w + 4, h: l.h + 2 }, () => replaceLine(page, v, l))));
+      if (!lines.length && !tables.length && !pictures.length && page.id === App.current) toastOnce('Nothing on this page can be edited. For a scan, run Recognise text first.');
       return;
     }
     v.text.replaceChildren(...[...runs, ...words].map((r) => {
@@ -178,20 +186,27 @@ const Viewer = {
     if (isLine) it.pts.forEach(([x, y], i) => handle('end', x, y, { 'data-end': i }));
     else {
       const set = it.type === 'text' ? [[-1, 0], [1, 0]] : it.type === 'table' ? [[-1, 0], [1, 0], [0, 1]]
-        : it.type === 'image' ? [[-1, -1], [1, -1], [1, 1], [-1, 1]]
+        : it.type === 'image' && App.cropping !== it.id ? [[-1, -1], [1, -1], [1, 1], [-1, 1]]
           : [[-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0]];
       const cur = ['ew', 'nwse', 'ns', 'nesw'];
       for (const [hx, hy] of set) {
         const deg = (Math.atan2(hy, hx) * 180) / Math.PI + (it.rot || 0);
         handle(cur[((Math.round(deg / 45) % 4) + 4) % 4], (hx + 1) / 2, (hy + 1) / 2, { 'data-hx': hx, 'data-hy': hy });
       }
-      if (it.type !== 'link') handle('rotate', 0.5, 0, { 'data-rotate': 1, title: 'Rotate' });
+      if (it.type !== 'link' && App.cropping !== it.id) handle('rotate', 0.5, 0, { 'data-rotate': 1, title: 'Rotate' });
       if (it.type === 'table') {
         let x = 0;
         it.cols.slice(0, -1).forEach((c, i) => { x += c; frame.append(h('div', { class: 'col-grip', 'data-col': i, style: { left: `${x * 100}%` } })); });
+        let y = 0;
+        layoutTable(it).rows.slice(0, -1).forEach((r, i) => { y += r.h; frame.append(h('div', { class: 'row-grip', 'data-row': i, style: { top: `${y}px` } })); });
       }
     }
     v.sel.replaceChildren(frame);
+    if (App.cropping === it.id) {
+      const c = shownCrop(it);
+      const ghost = h('div', { class: 'crop-ghost', style: { left: `${(-c.x / c.w) * 100}%`, top: `${(-c.y / c.h) * 100}%`, width: `${100 / c.w}%`, height: `${100 / c.h}%`, transform: `scale(${it.flipX ? -1 : 1}, ${it.flipY ? -1 : 1})` } }, h('img', { src: App.assets.get(it.asset).url, alt: '' }));
+      frame.prepend(ghost);
+    }
   },
 
   /* ----- zoom and position ----- */
@@ -244,7 +259,12 @@ const Viewer = {
 
   /* ----- pointer input ----- */
   down(e) {
-    if (e.button || e.target.closest('.editor, .l-forms > *, .line-target')) return;
+    if (e.button || e.target.closest('.editor, .l-forms > *')) return;
+    if (App.tool === 'edit') { // a click goes to the target; a mouse drag marks a table's area
+      const el = e.target.closest('.page');
+      if (el && e.pointerType === 'mouse') this.band(e, this.views.get(el.dataset.id), pageById(el.dataset.id));
+      return;
+    }
     let hit = e.target;
     const el = hit.closest('.page');
     if (App.editing) { finishEditing(); hit = document.elementFromPoint(e.clientX, e.clientY) || hit; }
@@ -253,12 +273,13 @@ const Viewer = {
     const start = this.point(v, e);
     if (App.tool === 'select') {
       const frame = hit.closest('.frame');
-      if (frame && hit.matches('.handle, .col-grip')) return this.resize(e, v, page, hit.dataset);
+      if (frame && hit.matches('.handle, .col-grip, .row-grip')) return this.resize(e, v, page, hit.dataset);
       const itemEl = hit.closest('.l-items .item');
       if (!itemEl) { select(null); return; }
       e.preventDefault();
       document.activeElement?.blur?.();
       select(itemEl.dataset.id);
+      if (App.cropping) return;
       const it = page.items.find((i) => i.id === itemEl.dataset.id), at = { x: it.x, y: it.y };
       this.drag(e, v, ([x, y]) => {
         it.x = clamp(at.x + x - start[0], 8 - it.w, page.w - 8); it.y = clamp(at.y + y - start[1], 8 - it.h, page.h - 8);
@@ -289,6 +310,29 @@ const Viewer = {
     };
     addEventListener('pointermove', onMove); addEventListener('pointerup', up); addEventListener('pointercancel', up);
   },
+  /** Marks an area with a rubber band and turns the table inside it into an editable one. */
+  band(e, v, page) {
+    const [x0, y0] = this.point(v, e), box = h('div', { class: 'band' });
+    let area = null;
+    const move = (ev) => {
+      if (!area && Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 6) return;
+      const [x, y] = this.point(v, ev);
+      if (!area) v.sel.replaceChildren(box);
+      area = { x: Math.min(x, x0), y: Math.min(y, y0), w: Math.abs(x - x0), h: Math.abs(y - y0) };
+      Object.assign(box.style, { left: `${area.x}px`, top: `${area.y}px`, width: `${area.w}px`, height: `${area.h}px` });
+    };
+    const up = (ev) => {
+      removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
+      box.remove();
+      if (!area) return;
+      // The drag may end on a target: do not also click it.
+      const stop = (c) => { c.stopPropagation(); c.preventDefault(); };
+      addEventListener('click', stop, { capture: true, once: true });
+      setTimeout(() => removeEventListener('click', stop, true));
+      if (ev.type === 'pointerup' && area.w > 10 && area.h > 10) liftArea(page, v, area);
+    };
+    addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+  },
   resize(e, v, page, d) {
     e.preventDefault();
     const it = page.items.find((i) => i.id === App.selected), o = clone(it), p0 = this.point(v, e);
@@ -318,14 +362,37 @@ const Viewer = {
         fitItem(it);
       });
     }
+    if (d.row !== undefined) {
+      const i = Number(d.row), was = layoutTable(o).rows[i].h;
+      return this.drag(e, v, ([x, y]) => {
+        const [, dy] = rotVec(x - p0[0], y - p0[1], -(o.rot || 0));
+        it.rowOpts = it.cells.map((_, r) => ({ ...o.rowOpts?.[r], ...(r === i ? { h: Math.max(8, was + dy) } : {}) }));
+        fitItem(it);
+      });
+    }
     const hx = Number(d.hx), hy = Number(d.hy);
+    if (App.cropping === it.id) {
+      const c = shownCrop(o), W = o.w / c.w, H = o.h / c.h; // size of the whole picture
+      return this.drag(e, v, ([x, y]) => {
+        Object.assign(it, clone(o));
+        const [dx, dy] = rotVec(x - p0[0], y - p0[1], -(o.rot || 0)), least = [Math.min(8 / W, c.w), Math.min(8 / H, c.h)];
+        let l = c.x, t = c.y, r = c.x + c.w, b = c.y + c.h;
+        if (hx < 0) l = clamp(l + dx / W, 0, r - least[0]); if (hx > 0) r = clamp(r + dx / W, l + least[0], 1);
+        if (hy < 0) t = clamp(t + dy / H, 0, b - least[1]); if (hy > 0) b = clamp(b + dy / H, t + least[1], 1);
+        setSize(it, (r - l) * W, (b - t) * H, hx, hy);
+        setCrop(it, { x: l, y: t, w: r - l, h: b - t });
+      });
+    }
     return this.drag(e, v, ([x, y], ev) => {
       Object.assign(it, clone(o));
       const [dx, dy] = rotVec(x - p0[0], y - p0[1], -(o.rot || 0));
       const min = it.type === 'table' ? 20 * it.cols.length : it.type === 'text' ? 20 : 6;
       let w = Math.max(min, o.w + hx * dx), hh = Math.max(6, o.h + hy * dy);
       if (it.type === 'image' && !ev.shiftKey) { const s = Math.max(w / o.w, hh / o.h); w = o.w * s; hh = o.h * s; }
-      if (it.type === 'table' && hy) it.rowH = Math.max(12, o.rowH + (hy * dy) / o.cells.length);
+      if (it.type === 'table' && hy) { // every row stretches together
+        const f = Math.max(0.1, (o.h + hy * dy) / o.h), rows = layoutTable(o).rows;
+        it.rowOpts = o.cells.map((_, r) => ({ ...o.rowOpts?.[r], h: Math.max(8, rows[r].h * f) }));
+      }
       if (it.type === 'text' || it.type === 'table') { setSize(it, w, it.h, hx, 0); fitItem(it); } else setSize(it, w, hh, hx, hy);
     });
   },
@@ -339,7 +406,7 @@ const Viewer = {
       startTextEdit(page, it, before);
       return;
     }
-    if (tool === 'edittext') return;
+    if (tool === 'tablearea') return this.band(e, v, page);
     if (tool === 'ink') {
       const pts = [[x0, y0]];
       const place = () => {
@@ -378,6 +445,7 @@ const Viewer = {
     if (!el || App.tool !== 'select') return;
     const f = findItem(el.dataset.id);
     if (f.item.type === 'text') startTextEdit(f.page, f.item);
+    if (f.item.type === 'image') cropImage(true);
     if (f.item.type === 'table') {
       const td = document.elementsFromPoint(e.clientX, e.clientY).find((q) => q.classList.contains('td'));
       startCellEdit(f.page, f.item, Number(td?.dataset.r || 0), Number(td?.dataset.c || 0));
@@ -432,14 +500,14 @@ function startCellEdit(page, it, r, c) {
     const x = colW.slice(0, c).reduce((a, b) => a + b, 0), y = rows.slice(0, r).reduce((a, b) => a + b.h, 0);
     area = h('textarea', {
       class: 'editor cell', value: it.cells[r][c], 'aria-label': `Row ${r + 1}, column ${c + 1}`,
-      style: { left: `${x}px`, top: `${y}px`, width: `${colW[c]}px`, height: `${rows[r].h}px`, padding: `${CELL_PAD}px`, font: cssFont(rows[r].style), lineHeight: `${it.size * CELL_LH}px`, color: it.color, textAlign: it.align },
-      oninput: () => { it.cells[r][c] = area.value; fitItem(it); area.style.height = `${layoutTable(it).rows[r].h}px`; Object.assign(box.style, { top: `${it.y}px`, left: `${it.x}px`, height: `${it.h}px` }); redraw(); },
+      style: { left: `${x}px`, top: `${y}px`, width: `${colW[c]}px`, height: `${rows[r].h}px`, padding: `${rows[r].tops[c]}px ${it.pad ?? CELL_PAD}px 0`, font: cssFont(rows[r].style), lineHeight: `${tableLine(it)}px`, color: rows[r].style.color, textAlign: tableAlign(it, c), background: tableRowFill(it, r) || '#fff' },
+      oninput: () => { it.cells[r][c] = area.value; fitItem(it); { const row = layoutTable(it).rows[r]; Object.assign(area.style, { height: `${row.h}px`, paddingTop: `${row.tops[c]}px` }); } Object.assign(box.style, { top: `${it.y}px`, left: `${it.x}px`, height: `${it.h}px` }); redraw(); },
       onpaste: (e) => {
         const text = e.clipboardData.getData('text/plain');
         if (!text.includes('\t')) return;
         e.preventDefault(); // cells copied from a spreadsheet
         text.replace(/\r/g, '').replace(/\n$/, '').split('\n').forEach((line, i) => {
-          if (!it.cells[r + i]) it.cells.push(Array(it.cols.length).fill(''));
+          if (!it.cells[r + i]) Tbl.insertRow(it, it.cells.length);
           line.split('\t').forEach((t, j) => { if (c + j < it.cols.length) it.cells[r + i][c + j] = t; });
         });
         fitItem(it); open();
@@ -452,7 +520,7 @@ function startCellEdit(page, it, r, c) {
           if (c < 0) { c = it.cols.length - 1; r--; }
           if (c >= it.cols.length) { c = 0; r++; }
           if (r < 0) r = 0;
-          if (r >= it.cells.length) { it.cells.push(Array(it.cols.length).fill('')); fitItem(it); }
+          if (r >= it.cells.length) { Tbl.insertRow(it, it.cells.length); fitItem(it); }
           open();
         }
       },
@@ -460,10 +528,12 @@ function startCellEdit(page, it, r, c) {
     const box = h('div', { class: 'editor-box', style: { left: `${it.x}px`, top: `${it.y}px`, width: `${it.w}px`, height: `${it.h}px`, transform: `rotate(${it.rot || 0}deg)` } }, area);
     v.sel.replaceChildren(box);
     redraw();
+    App.editing.cell = { r, c };
+    Panel.render();
     area.focus(); area.select();
   };
   const redraw = () => v.items.replaceChildren(...page.items.map(renderItem));
-  App.editing = { restyle: () => { fitItem(it); open(); }, finish: () => { if (!Hist.end(before)) refresh(); } };
+  App.editing = { restyle: () => { fitItem(it); open(); }, moveTo: (r2, c2) => { r = r2; c = c2; }, finish: () => { if (!Hist.end(before)) refresh(); } };
   refresh();
   open();
 }
@@ -496,7 +566,7 @@ async function replaceLine(page, v, line) {
   setTool('select');
   startTextEdit(page, it, before);
 }
-function sampleColours(canvas, page, r) {
+function sampleColours(canvas, page, r, exact = false) {
   const s = canvas.width / page.w, hex = (c) => `#${c.map((x) => x.toString(16).padStart(2, '0')).join('')}`;
   const w = Math.max(1, Math.round(r.w * s)), hgt = Math.max(1, Math.round(r.h * s));
   if (!canvas.width) return { bg: '#ffffff', fg: '#111418' };
@@ -507,7 +577,7 @@ function sampleColours(canvas, page, r) {
   const bg = rgb([...count].sort((a, b) => b[1] - a[1])[0][0]);
   let fg = bg, far = -1;
   for (const k of count.keys()) { const c = rgb(k), dist = Math.hypot(c[0] - bg[0], c[1] - bg[1], c[2] - bg[2]); if (dist > far) { far = dist; fg = c; } }
-  return { bg: hex(bg), fg: far < 40 ? '#111418' : hex(fg) };
+  return { bg: hex(bg), fg: far < 40 && !exact ? '#111418' : hex(fg) };
 }
 
 /* ---------- filling in forms ---------- */

@@ -75,13 +75,18 @@ function layoutText(it) {
   return { lines, lineH: it.size * it.lh, h: lines.length * it.size * it.lh + TEXT_PAD * 2 };
 }
 
+const tableLine = (it) => it.size * (it.lh || CELL_LH);
+const tableAlign = (it, c) => it.colAlign?.[c] || it.align;
 function layoutTable(it) {
   const colW = it.cols.map((c) => c * it.w);
+  const pad = it.pad ?? CELL_PAD, vpad = it.vpad ?? pad, lineH = tableLine(it);
   const rows = it.cells.map((row, r) => {
-    const style = { font: it.font, size: it.size, bold: it.header && r === 0 };
-    const cells = row.map((t, c) => wrapText(t, style, Math.max(4, colW[c] - CELL_PAD * 2) + 0.01));
-    const h = Math.max(it.rowH, Math.max(...cells.map((l) => l.length)) * it.size * CELL_LH + CELL_PAD * 2);
-    return { cells, h, style };
+    const head = it.header && r === 0, own = it.rowOpts?.[r] || {};
+    const style = { font: it.font, size: it.size, bold: head || !!own.bold, color: (head && it.headerColor) || it.color };
+    const cells = row.map((t, c) => wrapText(t, style, Math.max(4, colW[c] - pad * 2) + 0.01));
+    const h = Math.max(own.h ?? it.rowH, Math.max(...cells.map((l) => l.length)) * lineH + vpad * 2);
+    const tops = cells.map((l) => (it.valign === 'middle' ? (h - l.length * lineH) / 2 : vpad)); // where each cell's text starts
+    return { cells, h, style, tops };
   });
   return { colW, rows, h: rows.reduce((s, r) => s + r.h, 0) };
 }
@@ -168,18 +173,23 @@ function itemContent(it) {
       },
     }, lines.map((l) => h('div', {}, l || '\u200b')));
   }
-  if (it.type === 'image') return h('img', { src: App.assets.get(it.asset).url, alt: '', draggable: false });
+  if (it.type === 'image') {
+    const c = it.crop || { x: 0, y: 0, w: 1, h: 1 };
+    return h('div', { class: 'pic', style: { transform: `scale(${it.flipX ? -1 : 1}, ${it.flipY ? -1 : 1})` } },
+      h('img', { src: App.assets.get(it.asset).url, alt: '', draggable: false, style: { width: `${100 / c.w}%`, height: `${100 / c.h}%`, left: `${(-c.x / c.w) * 100}%`, top: `${(-c.y / c.h) * 100}%` } }));
+  }
   if (it.type === 'table') {
     const { colW, rows } = layoutTable(it);
-    return h('div', { class: 'tbl', style: { border: `${it.strokeW}px solid ${it.stroke}` } }, rows.map((row, r) =>
+    const edge = h('div', { class: 'edge', style: { inset: `${-it.strokeW / 2}px`, border: `solid ${it.stroke}`, borderWidth: it.rules === 'rows' ? `${it.strokeW}px 0` : `${it.strokeW}px` } });
+    return h('div', { class: 'tbl' }, rows.map((row, r) =>
       h('div', { class: 'tr', style: { height: `${row.h}px`, background: tableRowFill(it, r) || 'none' } }, row.cells.map((lines, c) =>
         h('div', {
           class: 'td', 'data-r': r, 'data-c': c, style: {
-            width: `${colW[c]}px`, padding: `${CELL_PAD}px`, font: cssFont({ ...row.style }), lineHeight: `${it.size * CELL_LH}px`,
-            color: it.color, textAlign: it.align,
-            boxShadow: `${c ? `inset ${it.strokeW}px 0 ${it.stroke}` : 'none'}${r ? `${c ? ', ' : ', '}inset 0 ${it.strokeW}px ${it.stroke}` : ''}`.replace(/^none, /, ''),
+            width: `${colW[c]}px`, padding: `${row.tops[c]}px ${it.pad ?? CELL_PAD}px 0`, font: cssFont({ ...row.style }), lineHeight: `${tableLine(it)}px`,
+            color: row.style.color, textAlign: tableAlign(it, c),
+            boxShadow: `${c && it.rules !== 'rows' ? `inset ${it.strokeW}px 0 ${it.stroke}` : 'none'}${r ? `, inset 0 ${it.strokeW}px ${it.stroke}` : ''}`.replace(/^none, /, ''),
           },
-        }, lines.map((l) => h('div', {}, l || '\u200b')))))));
+        }, lines.map((l) => h('div', {}, l || '\u200b')))))), edge);
   }
   if (['rect', 'ellipse', 'line', 'arrow', 'ink'].includes(it.type)) {
     const svg = svgEl('svg', { width: Math.max(it.w, 0.01), height: Math.max(it.h, 0.01), overflow: 'visible' });
@@ -200,7 +210,7 @@ function itemContent(it) {
   if (it.type === 'link') return h('span', { class: 'link-tag' }, it.url || (it.page ? `Page ${App.doc.pages.findIndex((p) => p.id === it.page) + 1 || '?'}` : 'Link'));
   return null;
 }
-const tableRowFill = (it, r) => (it.header && r === 0 ? it.headerBg : it.zebra && r % 2 === 0 ? '#f4f6f8' : it.bg);
+const tableRowFill = (it, r) => (it.header && r === 0 ? it.headerBg : it.rowOpts?.[r]?.bg ? it.rowOpts[r].bg : it.zebra && r % 2 === 0 ? '#f4f6f8' : it.bg);
 
 function renderItem(it) {
   const el = h('div', {

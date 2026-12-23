@@ -4,7 +4,7 @@
 const VENDOR = 'mypdf-vendor-1', SHELL = 'mypdf-shell';
 const vendor = ['pdf.js', 'pdf.worker.js', 'pdf-lib.js', 'fontkit.js', 'pdf-fonts.js', 'pdf-cmaps.js', 'ocr.js'].map((f) => `vendor/${f}`);
 const shell = ['./', 'index.html', 'manifest.webmanifest', 'css/style.css', 'icons/icon.svg', 'icons/icon-192.png',
-  ...['icons', 'core', 'items', 'export', 'viewer', 'pages', 'panel', 'dialogs', 'main'].map((f) => `js/${f}.js`)];
+  ...['icons', 'core', 'items', 'export', 'viewer', 'detect', 'tables', 'pages', 'panel', 'dialogs', 'main'].map((f) => `js/${f}.js`)];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(Promise.all([caches.open(SHELL).then((c) => c.addAll(shell)), caches.open(VENDOR).then((c) => c.addAll(vendor))]).then(() => self.skipWaiting()));

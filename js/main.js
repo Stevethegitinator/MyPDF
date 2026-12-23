@@ -2,7 +2,7 @@
 'use strict';
 
 const TOOLS = [
-  ['select', 'Select'], null, ['text', 'Text'], ['edittext', 'Edit text'], ['image', 'Image'], ['table', 'Table'], ['sign', 'Sign'], null,
+  ['select', 'Select'], null, ['text', 'Text'], ['edit', 'Edit PDF'], ['image', 'Image'], ['table', 'Table'], ['sign', 'Sign'], null,
   ['ink', 'Draw'], ['highlight', 'Highlight'], ['shapes', 'Shapes'], ['link', 'Link'], null, ['whiteout', 'White out'], ['redact', 'Redact'],
 ];
 const SHAPES = [['rect', 'Rectangle'], ['ellipse', 'Ellipse'], ['line', 'Line'], ['arrow', 'Arrow']];
@@ -10,6 +10,7 @@ let lastShape = 'rect';
 
 function setTool(t) {
   if (App.editing) finishEditing();
+  App.cropping = null;
   App.tool = t;
   if (t !== 'select') App.selected = null;
   document.body.dataset.tool = t;
@@ -22,11 +23,12 @@ function setTool(t) {
   if (s) s.firstElementChild.innerHTML = icon(lastShape);
   if (App.doc) refresh();
 }
-function select(id) { if (App.selected === id) return; App.selected = id; refresh(); }
+function select(id) { if (App.selected === id) return; App.cropping = null; App.selected = id; refresh(); }
 
 function refresh() {
   if (!App.doc) return;
   if (App.selected && !findItem(App.selected)) App.selected = null;
+  if (App.cropping !== App.selected) App.cropping = null;
   Viewer.sync();
   Pages.sync();
   Panel.render();
@@ -67,7 +69,7 @@ function tableMenu(btn) {
     const b = h('button', { 'aria-label': `${c + 1} columns, ${r + 1} rows`, onpointerenter: () => hint(r, c), onfocus: () => hint(r, c), onclick: () => { $('.menu').closeMenu(); const page = pageById(App.current); insertItem(newTable(r + 1, c + 1, Math.min(page.w - 72, (c + 1) * 130))); } });
     b.r = r; b.c = c; cells.push(b);
   }
-  menu(btn, h('div', { class: 'grid-pick' }, h('div', {}, cells), label));
+  menu(btn, h('div', { class: 'grid-pick' }, h('div', {}, cells), label, h('button', { class: 'link-btn wide-link', onclick: () => { $('.menu').closeMenu(); setTool('tablearea'); } }, 'Edit a table already on the page')));
 }
 
 const TOOL_ACTIONS = {
@@ -83,7 +85,7 @@ let installEvent = null;
 function fileMenu(btn) {
   menu(btn, [
     ['New document', newBlank], ['Open…', openPicker, 'Ctrl O'], null,
-    ['Save PDF…', saveDialog, 'Ctrl S'], ['Export as images…', exportImages], ['Split into several PDFs…', splitDialog], ['Print…', printDoc, 'Ctrl P'],
+    ['Save PDF…', saveDialog, 'Ctrl S'], ['Export as images…', exportImages], ['Export tables to Excel…', exportTables], ['Split into several PDFs…', splitDialog], ['Print…', printDoc, 'Ctrl P'],
     ...(installEvent ? [null, ['Install MyPDF', install]] : []),
   ]);
 }
@@ -136,6 +138,7 @@ function onKey(e) {
     if (typing) return e.target.blur();
     if (document.body.classList.contains('organise')) return organise(false);
     if (App.tool !== 'select') return setTool('select');
+    if (App.cropping) return cropImage(false);
     return select(null);
   }
   if (typing) return;
@@ -152,7 +155,7 @@ function onKey(e) {
   if (mod && (k === 'c' || k === 'x') && !String(getSelection())) return run(() => { App.clip = clone(s.item); if (k === 'x') deleteItem(); });
   if (mod && k === 'd') return run(duplicateItem);
   if (e.key === 'Delete' || e.key === 'Backspace') return run(deleteItem);
-  if (e.key === 'Enter' && e.target === document.body) return run(() => { if (s.item.type === 'text') startTextEdit(s.page, s.item); if (s.item.type === 'table') startCellEdit(s.page, s.item, 0, 0); });
+  if (e.key === 'Enter' && e.target === document.body) return run(() => { if (App.cropping) cropImage(false); else if (s.item.type === 'image') cropImage(true); if (s.item.type === 'text') startTextEdit(s.page, s.item); if (s.item.type === 'table') startCellEdit(s.page, s.item, 0, 0); });
   const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
   if (d && e.target.closest?.('#panel, #toolbar') === null) run(() => change(() => { const n = e.shiftKey ? 10 : 1; s.item.x += d[0] * n; s.item.y += d[1] * n; }, `nudge${s.item.id}`));
 }

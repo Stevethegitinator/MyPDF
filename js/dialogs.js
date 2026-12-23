@@ -254,11 +254,12 @@ async function recognisePage(worker, page) {
   await paintPage(page, canvas, scale);
   const g = canvas.getContext('2d');
   for (const it of page.items.filter((i) => i.type === 'image')) {
-    const img = new Image();
-    img.src = App.assets.get(it.asset).url;
+    const a = App.assets.get(it.asset), img = new Image();
+    img.src = it.crop ? URL.createObjectURL(new Blob([await croppedBytes(a, it.crop)])) : a.url;
     await img.decode();
     g.setTransform(scale, 0, 0, scale, 0, 0);
     g.translate(it.x + it.w / 2, it.y + it.h / 2); g.rotate((it.rot * Math.PI) / 180);
+    g.scale(it.flipX ? -1 : 1, it.flipY ? -1 : 1);
     g.drawImage(img, -it.w / 2, -it.h / 2, it.w, it.h);
   }
   const { data } = await worker.recognize(canvas, {}, { blocks: true, text: false });
