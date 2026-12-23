@@ -98,8 +98,8 @@ const Viewer = {
       let v = this.views.get(page.id);
       if (!v) {
         const canvas = h('canvas', { width: 0, height: 0 });
-        const layers = Object.fromEntries(['text', 'items', 'deco', 'forms', 'marks', 'sel'].map((n) => [n, h('div', { class: `l-${n}` })]));
-        const layer = h('div', { class: 'layer' }, canvas, layers.text, layers.items, layers.deco, layers.forms, layers.marks, layers.sel);
+        const layers = Object.fromEntries(['text', 'items', 'deco', 'forms', 'marks', 'targets', 'sel'].map((n) => [n, h('div', { class: `l-${n}` })]));
+        const layer = h('div', { class: 'layer' }, canvas, layers.text, layers.items, layers.deco, layers.forms, layers.marks, layers.targets, layers.sel);
         const el = h('section', { class: 'page', 'data-id': page.id }, layer);
         v = { id: page.id, el, layer, canvas, ...layers, scale: 0, live: false };
         this.views.set(page.id, v);
@@ -146,24 +146,25 @@ const Viewer = {
   },
   /** Transparent, selectable copy of the page text. With "Edit PDF" its lines, pictures and tables become targets. */
   async renderText(v, page) {
-    const key = `${page.src}|${page.idx}|${page.rot}|${page.ocr}|${App.tool === 'edit' ? page.items.length : ''}|${App.tool === 'edit'}`;
+    const key = `${page.src}|${page.idx}|${page.rot}|${page.ocr}|${App.tool === 'edit' ? JSON.stringify(page.items) : ''}|${App.tool === 'edit'}`;
     if (v.textFor === key) return;
     v.textFor = key;
     const runs = await pageRuns(page).catch(() => []);
     const words = page.ocr ? App.assets.get(page.ocr).words.map((w) => ({ ...w, str: `${w.t} `, family: 'sans-serif' })) : [];
     if (v.textFor !== key) return;
+    v.targets.replaceChildren();
     if (App.tool === 'edit') {
-      const [{ images }, tables] = await Promise.all([pageGraphics(page), findTables(page)]).catch((e) => { console.warn('Page objects', e); return [{ images: [] }, []]; });
+      v.text.replaceChildren();
+      const wordRuns = words.filter((w) => !isWordCovered(page, w)).map((w) => ({ ...w, size: w.h, base: w.y + w.h, str: w.t }));
+      const [pictures, tables] = await Promise.all([pagePictures(page, wordRuns), findTables(page)]).catch((e) => { console.warn('Page objects', e); return [[], []]; });
       if (v.textFor !== key) return;
-      const lines = [...groupLines(runs), ...groupLines(words.map((w) => ({ ...w, size: w.h, base: w.y + w.h, str: w.t })))].filter((l) => !l.rot && !isCovered(page, l) && !tables.some((t) => overlaps({ x: l.x + l.w / 2, y: l.y + l.h / 2, w: 0, h: 0 }, t)));
-      // A scan is one big picture: once its words are known, those are what you want to click.
-      const pictures = images.filter((i) => !isCovered(page, bounds(i)) && !(lines.length && i.w * i.h > page.w * page.h * 0.85));
+      const lines = [...groupLines(runs).filter((l) => !isCovered(page, l)), ...groupLines(wordRuns)].filter((l) => !l.rot && !tables.some((t) => overlaps({ x: l.x + l.w / 2, y: l.y + l.h / 2, w: 0, h: 0 }, t)));
       const target = (cls, label, b, onclick) => h('button', { class: `line-target ${cls}`, 'aria-label': label, title: label, style: { left: `${b.x}px`, top: `${b.y}px`, width: `${b.w}px`, height: `${b.h}px`, transform: b.rot ? `rotate(${b.rot}deg)` : '' }, onclick });
-      v.text.replaceChildren(
+      v.targets.replaceChildren(
         ...pictures.map((i) => target('picture', 'Edit this picture', i, () => liftImage(page, v, i))),
         ...tables.map((t) => target('whole', 'Edit this table', t, (e) => liftTable(page, v, t, e.detail ? this.point(v, e) : null))),
         ...lines.map((l) => target('', `Edit “${l.str}”`, { x: l.x - 2, y: l.y - 1, w: l.w + 4, h: l.h + 2 }, () => replaceLine(page, v, l))));
-      if (!lines.length && !tables.length && !pictures.length && page.id === App.current) toastOnce('Nothing on this page can be edited. For a scan, run Recognise text first.');
+      if (!lines.length && !tables.length && !pictures.length && page.id === App.current) toastOnce('Nothing was found to edit here. For a scan, run Recognise text, or drag a box around a picture.');
       return;
     }
     v.text.replaceChildren(...[...runs, ...words].map((r) => {
@@ -260,7 +261,7 @@ const Viewer = {
   /* ----- pointer input ----- */
   down(e) {
     if (e.button || e.target.closest('.editor, .l-forms > *')) return;
-    if (App.tool === 'edit') { // a click goes to the target; a mouse drag marks a table's area
+    if (App.tool === 'edit') { // a click goes to the target; a mouse drag marks an area
       const el = e.target.closest('.page');
       if (el && e.pointerType === 'mouse') this.band(e, this.views.get(el.dataset.id), pageById(el.dataset.id));
       return;
@@ -310,7 +311,7 @@ const Viewer = {
     };
     addEventListener('pointermove', onMove); addEventListener('pointerup', up); addEventListener('pointercancel', up);
   },
-  /** Marks an area with a rubber band and turns the table inside it into an editable one. */
+  /** Marks an area with a rubber band, then picks up the picture or table inside it. */
   band(e, v, page) {
     const [x0, y0] = this.point(v, e), box = h('div', { class: 'band' });
     let area = null;
@@ -329,7 +330,11 @@ const Viewer = {
       const stop = (c) => { c.stopPropagation(); c.preventDefault(); };
       addEventListener('click', stop, { capture: true, once: true });
       setTimeout(() => removeEventListener('click', stop, true));
-      if (ev.type === 'pointerup' && area.w > 10 && area.h > 10) liftArea(page, v, area);
+      if (ev.type === 'pointerup' && area.w > 10 && area.h > 10) {
+        const pick = (kind) => liftArea(page, v, area, kind);
+        if (App.tool === 'picarea') pick('picture'); else if (App.tool === 'tablearea') pick('table');
+        else menuAt(ev.clientX, ev.clientY, [['Edit as a picture', () => pick('picture')], ['Edit as a table', () => pick('table')]]);
+      }
     };
     addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up);
   },
@@ -406,7 +411,7 @@ const Viewer = {
       startTextEdit(page, it, before);
       return;
     }
-    if (tool === 'tablearea') return this.band(e, v, page);
+    if (tool === 'tablearea' || tool === 'picarea') return this.band(e, v, page);
     if (tool === 'ink') {
       const pts = [[x0, y0]];
       const place = () => {
@@ -548,7 +553,7 @@ async function replaceLine(page, v, line) {
     try { font = p.commonObjs.get(run.fontName) || {}; } catch { /* not loaded yet */ }
   }
   const name = `${font.name || ''} ${run.family}`.toLowerCase();
-  const { bg, fg } = sampleColours(v.canvas, page, line);
+  const { bg, fg } = sampleColours(await lookCanvas(page, v), page, line);
   const before = Hist.begin();
   const it = {
     ...clone(App.defaults.text), id: uid(), type: 'text', text: line.str, rot: 0, color: fg, size: Math.round(line.size * 10) / 10, lh: 1.2,

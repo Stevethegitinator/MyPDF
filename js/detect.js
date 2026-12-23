@@ -97,7 +97,94 @@ function joinStrips(list) {
 }
 
 /** Is this part of the original already hidden by something the user edited? */
-const isCovered = (page, box) => page.items.some((i) => i.type === 'whiteout' && !i.rot && i.x <= box.x + 2 && i.y <= box.y + 2 && i.x + i.w >= box.x + box.w - 2 && i.y + i.h >= box.y + box.h - 2);
+const holds = (i, box) => { const b = bounds(i); return b.x <= box.x + 2 && b.y <= box.y + 2 && b.x + b.w >= box.x + box.w - 2 && b.y + b.h >= box.y + box.h - 2; };
+const isCovered = (page, box) => page.items.some((i) => i.type === 'whiteout' && !i.rot && holds(i, box));
+/** The same for recognised words, which may be read off a picture lying on top of a cover. */
+const isWordCovered = (page, box) => [...page.items].reverse().find((i) => (i.type === 'whiteout' || i.type === 'image') && holds(i, box))?.type === 'whiteout';
+
+/* ---------- the page as it looks now ---------- */
+/** The original page plus any pictures and covers added since. */
+async function paintFlat(page, scale) {
+  const canvas = h('canvas');
+  await paintPage(page, canvas, scale, { forms: true });
+  const g = canvas.getContext('2d');
+  for (const it of page.items.filter((i) => i.type === 'image' || i.type === 'whiteout')) {
+    g.setTransform(scale, 0, 0, scale, 0, 0);
+    g.translate(it.x + it.w / 2, it.y + it.h / 2); g.rotate(((it.rot || 0) * Math.PI) / 180);
+    g.globalAlpha = it.opacity ?? 1;
+    if (it.type === 'whiteout') { g.fillStyle = it.fill; g.fillRect(-it.w / 2, -it.h / 2, it.w, it.h); continue; }
+    const img = new Image(), c = it.crop || { x: 0, y: 0, w: 1, h: 1 }, a = App.assets.get(it.asset);
+    img.src = a.url;
+    await img.decode();
+    const iw = img.naturalWidth || a.w, ih = img.naturalHeight || a.h;
+    g.scale(it.flipX ? -1 : 1, it.flipY ? -1 : 1);
+    g.drawImage(img, c.x * iw, c.y * ih, c.w * iw, c.h * ih, -it.w / 2, -it.h / 2, it.w, it.h);
+  }
+  g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1;
+  return canvas;
+}
+/** Where to read colours from: the view's own canvas unless pictures were added. */
+const lookCanvas = (page, v) => (v.canvas.width && !page.items.some((i) => i.type === 'image' || i.type === 'whiteout') ? v.canvas : paintFlat(page, 2));
+
+/* ---------- pictures inside a picture ---------- */
+/** A screenshot or scan is one flat picture. This finds the illustrations, photos
+    and boxes within it by looking for shapes that stand apart from the background. */
+async function picturesInside(page, pictures) {
+  const big = pictures.filter((i) => !i.rot && i.w > 120 && i.h > 120);
+  if (!big.length) return [];
+  const S = 2, CELL = 2, NEAR = 2; // pixels per point, points per cell, cells that still count as touching
+  const canvas = await paintFlat(page, S), found = [];
+  for (const pic of big) {
+    const x0 = Math.max(0, Math.ceil(pic.x + 1)), y0 = Math.max(0, Math.ceil(pic.y + 1));
+    const cols = Math.floor((Math.min(page.w, pic.x + pic.w - 1) - x0) / CELL), rows = Math.floor((Math.min(page.h, pic.y + pic.h - 1) - y0) / CELL);
+    if (cols < 20 || rows < 20) continue;
+    const W = cols * CELL * S, d = canvas.getContext('2d').getImageData(x0 * S, y0 * S, W, rows * CELL * S).data;
+    const counts = new Map();
+    for (let i = 0; i < d.length; i += 28) { const k = ((d[i] >> 3) << 10) | ((d[i + 1] >> 3) << 5) | (d[i + 2] >> 3); counts.set(k, (counts.get(k) || 0) + 1); }
+    const key = [...counts].sort((a, b) => b[1] - a[1])[0][0], sum = [0, 0, 0, 0];
+    for (let i = 0; i < d.length; i += 28) if ((((d[i] >> 3) << 10) | ((d[i + 1] >> 3) << 5) | (d[i + 2] >> 3)) === key) { sum[0] += d[i]; sum[1] += d[i + 1]; sum[2] += d[i + 2]; sum[3]++; }
+    const bg = sum.slice(0, 3).map((v) => v / sum[3]);
+    const cells = new Uint8Array(cols * rows);
+    let filled = 0;
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+      let on = false;
+      for (let y = 0; y < CELL * S && !on; y++) for (let x = 0; x < CELL * S && !on; x++) {
+        const i = ((r * CELL * S + y) * W + c * CELL * S + x) * 4;
+        on = Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1]) + Math.abs(d[i + 2] - bg[2]) > 24;
+      }
+      if (on) { cells[r * cols + c] = 1; filled++; }
+    }
+    if (filled > cols * rows * 0.6) continue; // a photo, not a page
+    for (let s = 0; s < cells.length; s++) {
+      if (cells[s] !== 1) continue;
+      const queue = [s], lines = new Set();
+      let a = cols, b = 0, t = rows, e = 0;
+      cells[s] = 2;
+      while (queue.length) {
+        const q = queue.pop(), c = q % cols, r = (q - c) / cols;
+        a = Math.min(a, c); b = Math.max(b, c); t = Math.min(t, r); e = Math.max(e, r); lines.add(r);
+        for (let y = Math.max(0, r - NEAR); y <= Math.min(rows - 1, r + NEAR); y++) for (let x = Math.max(0, c - NEAR); x <= Math.min(cols - 1, c + NEAR); x++) {
+          if (cells[y * cols + x] === 1) { cells[y * cols + x] = 2; queue.push(y * cols + x); }
+        }
+      }
+      // Lines of writing are short with gaps between them; pictures are taller without a break.
+      let run = 0, tallest = 0;
+      for (let r = t; r <= e; r++) { run = lines.has(r) ? run + 1 : 0; tallest = Math.max(tallest, run); }
+      const box = { x: x0 + a * CELL - 1, y: y0 + t * CELL - 1, w: (b - a + 1) * CELL + 2, h: (e - t + 1) * CELL + 2, rot: 0, density: pic.density, inside: true };
+      if (tallest * CELL >= 20 && box.w >= 18 && box.w * box.h < pic.w * pic.h * 0.85) found.push(box);
+    }
+  }
+  return found.sort((a, b) => b.w * b.h - a.w * a.h); // smallest last, so it is on top
+}
+/** Pictures that can be picked up: in the original page, or added and still flat. */
+async function pagePictures(page, words) {
+  const { images } = await pageGraphics(page);
+  const whole = images.filter((i) => !isCovered(page, bounds(i)));
+  const added = page.items.filter((i) => i.type === 'image' && !i.rot).map((i) => ({ x: i.x, y: i.y, w: i.w, h: i.h, rot: 0, density: (App.assets.get(i.asset).w * (i.crop?.w || 1)) / i.w }));
+  const inside = (await picturesInside(page, [...whole, ...added])).filter((b) => !words.some((w) => overlaps(w, b) && w.w * w.h > b.w * b.h * 0.6));
+  // A scan is one big picture: once its words are known, those are what you want to click.
+  return [...whole.filter((i) => !(words.length && i.w * i.h > page.w * page.h * 0.85)), ...inside];
+}
 
 /* ---------- words ---------- */
 /** Single words with their boxes, from the page text and from recognised scans. */
@@ -118,7 +205,7 @@ async function pageWords(page) {
       out.push({ str: m[0], x: r.x + x1, y: r.y, w: x2 - x1, h: r.h, size: r.size, base: r.base, bold, face });
     }
   }
-  if (page.ocr) for (const w of App.assets.get(page.ocr).words) if (!w.rot) out.push({ str: w.t, x: w.x, y: w.y, w: w.w, h: w.h, size: w.h * 0.85, base: w.y + w.h * 0.8, bold: false, face: 'sans' });
+  if (page.ocr) for (const w of App.assets.get(page.ocr).words) if (!w.rot && !isWordCovered(page, w)) out.push({ ocr: true, str: w.t, x: w.x, y: w.y, w: w.w, h: w.h, size: w.h * 0.85, base: w.y + w.h * 0.8, bold: false, face: 'sans' });
   return out;
 }
 /** Words in reading order, grouped into lines. */
@@ -199,7 +286,7 @@ async function tableInArea(page, area) {
     return w > 0 && hh > 0 && (w * hh) / Math.min(t.w * t.h, area.w * area.h) > 0.5;
   });
   if (best) return best;
-  const words = (await pageWords(page)).filter((w) => { const x = w.x + w.w / 2, y = w.y + w.h / 2; return x > area.x && x < area.x + area.w && y > area.y && y < area.y + area.h && !isCovered(page, w); });
+  const words = (await pageWords(page)).filter((w) => { const x = w.x + w.w / 2, y = w.y + w.h / 2; return x > area.x && x < area.x + area.w && y > area.y && y < area.y + area.h && (w.ocr || !isCovered(page, w)); });
   if (!words.length) throw new Error('There is no text in that area. For a scan, run Recognise text first.');
   const rows = wordLines(words);
   const size = rows.map((r) => r.size).sort((a, b) => a - b)[rows.length >> 1];
@@ -296,18 +383,22 @@ function surroundColour(canvas, page, b) {
 const cover = (b, fill, grow = 1) => ({ id: uid(), type: 'whiteout', x: b.x - grow, y: b.y - grow, w: b.w + grow * 2, h: b.h + grow * 2, rot: b.rot || 0, opacity: 1, fill });
 
 async function liftTable(page, v, t, at = null) {
-  const it = tableItem(page, v.canvas, t);
-  const pictures = (await pageGraphics(page)).images.filter((i) => overlaps(bounds(i), t));
+  const canvas = await lookCanvas(page, v), it = tableItem(page, canvas, t);
+  const pictures = (await pageGraphics(page)).images.filter((i) => overlaps(bounds(i), t) && i.w * i.h < t.w * t.h);
   setTool('select');
   App.selected = it.id;
-  change(() => page.items.push(cover(t, surroundColour(v.canvas, page, t)), it));
+  change(() => page.items.push(cover(t, surroundColour(canvas, page, t)), it));
   if (pictures.length) toast('Pictures inside the table are covered. Undo brings them back.');
   if (at) {
     const c = t.xs.findIndex((x, i) => at[0] >= x && at[0] < (t.xs[i + 1] ?? Infinity)), r = t.ys.findIndex((y, i) => at[1] >= y && at[1] < (t.ys[i + 1] ?? Infinity));
     startCellEdit(page, it, clamp(r, 0, it.cells.length - 1), clamp(c, 0, it.cols.length - 1));
   }
 }
-async function liftArea(page, v, area) {
+async function liftArea(page, v, area, kind) {
+  if (kind === 'picture') {
+    const under = [...(await pageGraphics(page)).images, ...page.items.filter((i) => i.type === 'image').map((i) => ({ ...i, density: App.assets.get(i.asset).w / i.w }))].filter((i) => overlaps(bounds(i), area));
+    return liftImage(page, v, { ...area, rot: 0, density: Math.max(3, ...under.map((i) => i.density)) });
+  }
   try { await liftTable(page, v, await tableInArea(page, area)); } catch (e) { toast(e.message, 'error'); }
 }
 
@@ -315,8 +406,7 @@ async function liftArea(page, v, area) {
 async function liftImage(page, v, box) {
   await attempt('Getting the picture…', async () => {
     const scale = Math.min(clamp(box.density, 2, 8), 6000 / Math.max(page.w, page.h));
-    const full = h('canvas');
-    await paintPage(page, full, scale, { forms: true });
+    const full = await paintFlat(page, scale);
     const vis = box.rot ? box : (() => { const x = Math.max(0, box.x), y = Math.max(0, box.y); return { x, y, w: Math.min(page.w, box.x + box.w) - x, h: Math.min(page.h, box.y + box.h) - y, rot: 0 }; })();
     const c = h('canvas', { width: Math.max(1, Math.round(vis.w * scale)), height: Math.max(1, Math.round(vis.h * scale)) }), g = c.getContext('2d');
     g.translate(c.width / 2, c.height / 2);
@@ -327,6 +417,6 @@ async function liftImage(page, v, box) {
     const it = { id: uid(), type: 'image', asset, x: vis.x, y: vis.y, w: vis.w, h: vis.h, rot: Math.round(((vis.rot + 360) % 360) * 10) / 10, opacity: 1 };
     setTool('select');
     App.selected = it.id;
-    change(() => page.items.push(cover(vis, surroundColour(v.canvas, page, bounds(vis)), vis.rot ? 1.5 : 0.6), it));
+    change(() => page.items.push(cover(vis, surroundColour(full, page, bounds(vis)), vis.rot ? 1.5 : 0.6), it));
   });
 }

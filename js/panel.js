@@ -16,7 +16,7 @@ const Panel = {
     const fk = root.contains(focus) && focus.dataset.k;
     const top = root.scrollTop, same = key === this.key;
     this.key = key;
-    $('#panel-title').textContent = { doc: 'Document', edit: 'Edit PDF', tablearea: 'Mark a table', text: 'Text', image: 'Image', table: 'Table', ink: 'Pen', highlight: 'Highlight', rect: 'Rectangle', ellipse: 'Ellipse', line: 'Line', arrow: 'Arrow', link: 'Link', whiteout: 'White out', redact: 'Redact' }[type];
+    $('#panel-title').textContent = { doc: 'Document', edit: 'Edit PDF', tablearea: 'Mark a table', picarea: 'Mark a picture', text: 'Text', image: 'Image', table: 'Table', ink: 'Pen', highlight: 'Highlight', rect: 'Rectangle', ellipse: 'Ellipse', line: 'Line', arrow: 'Arrow', link: 'Link', whiteout: 'White out', redact: 'Redact' }[type];
     root.replaceChildren(...(type === 'doc' ? this.doc() : this.item(type, sel)).filter(Boolean));
     if (same) root.scrollTop = top;
     if (fk) [...root.querySelectorAll('[data-k]')].find((e) => e.dataset.k === fk)?.focus();
@@ -56,14 +56,16 @@ const Panel = {
         b('fliph', 'Flip left to right', () => edit(() => { o.flipX = !o.flipX; }), !!o.flipX), b('flipv', 'Flip top to bottom', () => edit(() => { o.flipY = !o.flipY; }), !!o.flipY)),
       h('button', { type: 'button', class: 'btn', onclick: () => cropImage(true) }, h('span', { html: icon('crop'), style: { display: 'grid' } }), 'Crop'),
       h('button', { type: 'button', class: 'btn', onclick: replaceImage }, 'Replace picture'),
+      h('button', { type: 'button', class: 'btn', onclick: () => setTool('picarea') }, 'Pick out a part'),
       h('div', { class: 'two' }, side('Width', 'w', 'size'), side('Height', 'h', 'size')),
       field('Angle', h('input', { type: 'number', min: -360, max: 360, value: Math.round(o.rot || 0), oninput: (e) => { if (e.target.value !== '' && Math.abs(e.target.value) <= 360) set({ rot: (Number(e.target.value) + 360) % 360 }, 'rot'); } }), 'row'),
       opacity(), note('Drag a corner to resize. Hold Shift to stretch.'));
     } else if (type === 'edit') {
-      out.push(note('Click any text, picture or table on the page to change it.'), h('h3', {}, 'Table not outlined?'), note('Tables without grid lines need marking. Drag a box around the table and its rows and columns are worked out for you.'),
-        h('button', { type: 'button', class: 'btn', onclick: () => setTool('tablearea') }, 'Mark a table'),
+      out.push(note('Click any text, picture or table on the page to change it.'), h('h3', {}, 'Not outlined?'), note('Drag a box around it, then choose picture or table. In a scan or screenshot, Recognise text makes the words editable too.'),
+        h('button', { type: 'button', class: 'btn', onclick: () => setTool('picarea') }, 'Mark a picture'), h('button', { type: 'button', class: 'btn', onclick: () => setTool('tablearea') }, 'Mark a table'), h('button', { type: 'button', class: 'btn', onclick: recogniseDialog }, 'Recognise text'),
         note('The original stays in the file, hidden underneath. To remove something private, use Redact.'));
-    } else if (type === 'tablearea') out.push(note('Drag a box around the table. For a scan, run Recognise text first.'));
+    } else if (type === 'picarea') out.push(note('Drag a box around the part you want. It becomes its own picture that you can move, resize or delete.'));
+    else if (type === 'tablearea') out.push(note('Drag a box around the table. For a scan, run Recognise text first.'));
     else if (type === 'ink') out.push(colour('Colour', 'color'), num('Thickness', 'strokeW', 0.5, 40, 0.5), opacity());
     else if (type === 'highlight') out.push(colour('Colour', 'color'), opacity());
     else if (type === 'rect' || type === 'ellipse') out.push(colour('Outline', 'stroke'), num('Outline width', 'strokeW', 0, 40, 0.5), optional('Fill', 'fill', '#dfeee9'), opacity());

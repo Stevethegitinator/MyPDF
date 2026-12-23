@@ -61,6 +61,14 @@ function menu(btn, items) {
   el.closeMenu = close;
 }
 
+/** The same menu at a point on the page. */
+function menuAt(x, y, items) {
+  const at = $('#menu-anchor') || h('button', { id: 'menu-anchor', tabIndex: -1, 'aria-hidden': 'true' });
+  document.body.append(at);
+  Object.assign(at.style, { left: `${x}px`, top: `${y}px` });
+  menu(at, items);
+}
+
 function tableMenu(btn) {
   const label = h('p', {}, 'Choose a size');
   const cells = [];
@@ -146,6 +154,7 @@ function onKey(e) {
   if (mod && k === 'y') return run(() => Hist.redo());
   const s = selection(), inPages = e.target.closest?.('#sidebar') || document.body.classList.contains('organise');
   if (mod && k === 'a' && inPages) return run(() => { App.doc.pages.forEach((p) => App.checked.add(p.id)); Pages.markCurrent(); });
+  if (mod && k === 'a') return run(() => {}); // would otherwise highlight the whole interface
   if (mod && k === 'v' && App.clip) return run(() => pasteItem(App.clip));
   if (inPages && !s) {
     if (e.key === 'Delete' || e.key === 'Backspace') return run(() => Pages.remove());

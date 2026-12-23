@@ -27,7 +27,8 @@ for PDF files.
 - **Edit PDF** changes what is already on a page: click text, a picture or a
   table. Pictures can be moved, resized, rotated, flipped, cropped or replaced.
   Tables get editable cells, rows and columns. Drag a box around a table that has
-  no grid lines.
+  no grid lines. In screenshots and scans, illustrations inside the flat picture
+  are found too, or drag a box around any part.
 - **Export tables** to an Excel file (File menu, one sheet per table), or copy one
   into Google Sheets.
 - **Organise**: merge, split, reorder, rotate, duplicate, delete, extract.
