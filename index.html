@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>MyPDF</title>
+<meta name="description" content="Create, edit, sign and organise PDFs. Your files never leave your device.">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1b2024" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-title" content="MyPDF">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<main id="home">
+  <div class="home-card">
+    <h1><img src="icons/icon.svg" alt="" width="44" height="44">MyPDF</h1>
+    <p>Create, edit, sign and organise PDFs.</p>
+    <div class="home-actions">
+      <button class="btn primary big" id="home-open">Open PDF or images</button>
+      <button class="btn big" id="home-new">New blank document</button>
+    </div>
+    <p class="note">Or drop files anywhere here. Several files become one document. Everything stays on this device.</p>
+    <button class="link-btn" id="install" hidden>Install MyPDF on this device</button>
+  </div>
+</main>
+
+<div id="app">
+  <header id="topbar">
+    <button class="icon-btn narrow" id="toggle-pages" aria-label="Show pages" data-icon="pages"></button>
+    <button class="btn quiet" id="file-btn" aria-haspopup="menu" aria-expanded="false"><img src="icons/icon.svg" alt="" width="22" height="22">File</button>
+    <input id="doc-name" type="text" aria-label="Document name" spellcheck="false">
+    <span class="spacer"></span>
+    <button class="icon-btn" id="undo" aria-label="Undo" title="Undo (Ctrl Z)" data-icon="undo"></button>
+    <button class="icon-btn" id="redo" aria-label="Redo" title="Redo (Ctrl Y)" data-icon="redo"></button>
+    <button class="icon-btn" id="search-btn" aria-label="Search" title="Search (Ctrl F)" data-icon="search"></button>
+    <button class="icon-btn narrow" id="toggle-panel" aria-label="Show options" data-icon="sliders"></button>
+    <button class="btn primary" id="save-btn">Save</button>
+  </header>
+  <nav id="toolbar" aria-label="Tools"><div id="tools"></div></nav>
+
+  <aside id="sidebar" aria-label="Pages">
+    <header><h2 id="pages-title">Pages</h2><button class="link-btn" id="organise"><span id="organise-label">Organise</span></button></header>
+    <div id="thumbs"></div>
+    <footer>
+      <button class="icon-btn" id="p-add" aria-label="Add pages" title="Add pages" data-icon="plus" aria-haspopup="menu"></button>
+      <button class="icon-btn" id="p-up" aria-label="Move earlier" title="Move earlier" data-icon="up"></button>
+      <button class="icon-btn" id="p-down" aria-label="Move later" title="Move later" data-icon="down"></button>
+      <button class="icon-btn" id="p-rotate" aria-label="Rotate" title="Rotate" data-icon="rotate"></button>
+      <button class="icon-btn" id="p-copy" aria-label="Duplicate" title="Duplicate" data-icon="copy"></button>
+      <button class="icon-btn" id="p-extract" aria-label="Save as a new PDF" title="Save as a new PDF" data-icon="extract"></button>
+      <button class="icon-btn" id="p-delete" aria-label="Delete" title="Delete" data-icon="trash"></button>
+    </footer>
+  </aside>
+
+  <div id="stage">
+    <div id="viewer" tabindex="-1"></div>
+    <div id="search" role="search" hidden>
+      <input id="search-input" type="search" aria-label="Search this document" placeholder="Search this document">
+      <span id="search-count" role="status"></span>
+      <button class="icon-btn" id="search-prev" aria-label="Previous match" data-icon="up"></button>
+      <button class="icon-btn" id="search-next" aria-label="Next match" data-icon="down"></button>
+      <button class="btn" id="search-redact" hidden>Redact all</button>
+      <button class="icon-btn" id="search-close" aria-label="Close search" data-icon="close"></button>
+    </div>
+    <div id="viewbar">
+      <span id="page-label">1 / 1</span>
+      <button class="icon-btn" id="zoom-out" aria-label="Zoom out" data-icon="minus"></button>
+      <button id="zoom-label" title="Fit to width">100%</button>
+      <button class="icon-btn" id="zoom-in" aria-label="Zoom in" data-icon="plus"></button>
+    </div>
+  </div>
+
+  <aside id="panel" aria-label="Options">
+    <header><h2 id="panel-title">Document</h2><button class="icon-btn narrow" id="panel-close" aria-label="Close options" data-icon="close"></button></header>
+    <div id="panel-body"></div>
+  </aside>
+</div>
+<div id="drop-hint" aria-hidden="true"><p>Drop to add</p></div>
+<div id="toasts" role="status" aria-live="polite"></div>
+<noscript>MyPDF needs JavaScript to run.</noscript>
+
+<script src="vendor/pdf.js"></script>
+<script src="vendor/pdf.worker.js"></script>
+<script src="vendor/pdf-lib.js"></script>
+<script src="vendor/fontkit.js"></script>
+<script src="js/icons.js"></script>
+<script src="js/core.js"></script>
+<script src="js/items.js"></script>
+<script src="js/export.js"></script>
+<script src="js/viewer.js"></script>
+<script src="js/pages.js"></script>
+<script src="js/panel.js"></script>
+<script src="js/dialogs.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>

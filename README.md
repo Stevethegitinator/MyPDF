@@ -1,0 +1,60 @@
+# MyPDF
+
+Create, edit, sign and organise PDFs in the browser. Plain HTML, CSS and
+JavaScript with no build step. Files are processed on the device and never
+uploaded.
+
+## Run it
+
+Open `index.html` directly, or serve the folder to be able to install it and use
+it offline:
+
+```sh
+python3 -m http.server 8000
+```
+
+Then open http://localhost:8000. Browsers only offer to install from `localhost`
+or an `https://` address, so put this folder on any static host to install it on
+other devices. On iPhone and iPad, use Share, then Add to Home Screen. In Chrome
+and Edge on a computer, the installed app can also be chosen under "Open with"
+for PDF files.
+
+## What it does
+
+- **Create** blank documents, or PDFs from images.
+- **Edit** with text, tables, images, signatures, drawing, shapes, highlights,
+  links and white out. Edit text covers an existing line and puts matching text
+  on top. Form fields can be filled in.
+- **Organise**: merge, split, reorder, rotate, duplicate, delete, extract.
+- **Finish** with a watermark, page numbers, headers and footers.
+- **Redact**, protect with a password (AES-256), and recognise text in scans.
+- **Export** as PDF or images, or print.
+
+## Worth knowing
+
+- **Redact** removes content for good: pages with redactions are saved as
+  pictures with the marked areas painted out, and form fields, bookmarks and the
+  document title are not carried over. **White out** and **Edit text** only
+  cover the original, which stays in the file.
+- Digital signatures already in a PDF stop being valid once it is saved again.
+- Text recognition is English only.
+- Text in scripts such as Chinese or Arabic, and emoji, is saved as a picture.
+
+## Code
+
+| File | Role |
+| --- | --- |
+| `js/core.js` | State, undo, opening files |
+| `js/items.js` | Measuring, laying out and showing added items |
+| `js/export.js` | Writing the PDF, redaction, forms, zip |
+| `js/viewer.js` | Page view, editing gestures, form filling |
+| `js/pages.js`, `js/panel.js`, `js/dialogs.js`, `js/main.js` | Interface |
+| `sw.js`, `manifest.webmanifest` | Offline use and installing |
+| `vendor/` | pdf.js, pdf-lib, fontkit, tesseract.js; see `tools/build-vendor.mjs` |
+
+After changing anything in `vendor/`, raise `VENDOR` in `sw.js`.
+
+## Publishing
+
+`.github/workflows/pages.yml` publishes the app to GitHub Pages on every push to
+`main`. Set Settings > Pages > Source to "GitHub Actions" first.

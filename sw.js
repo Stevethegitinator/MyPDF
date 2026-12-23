@@ -1,0 +1,26 @@
+/* Offline support. The app's own files come from the network when there is one,
+   so updates arrive by themselves; the large libraries come from the cache.
+   Raise VENDOR when anything in vendor/ changes. */
+const VENDOR = 'mypdf-vendor-1', SHELL = 'mypdf-shell';
+const vendor = ['pdf.js', 'pdf.worker.js', 'pdf-lib.js', 'fontkit.js', 'pdf-fonts.js', 'pdf-cmaps.js', 'ocr.js'].map((f) => `vendor/${f}`);
+const shell = ['./', 'index.html', 'manifest.webmanifest', 'css/style.css', 'icons/icon.svg', 'icons/icon-192.png',
+  ...['icons', 'core', 'items', 'export', 'viewer', 'pages', 'panel', 'dialogs', 'main'].map((f) => `js/${f}.js`)];
+
+self.addEventListener('install', (e) => {
+  e.waitUntil(Promise.all([caches.open(SHELL).then((c) => c.addAll(shell)), caches.open(VENDOR).then((c) => c.addAll(vendor))]).then(() => self.skipWaiting()));
+});
+self.addEventListener('activate', (e) => {
+  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('mypdf-') && k !== VENDOR && k !== SHELL).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+});
+self.addEventListener('fetch', (e) => {
+  const url = new URL(e.request.url);
+  if (e.request.method !== 'GET' || !url.href.startsWith(self.registration.scope)) return;
+  if (url.pathname.includes('/vendor/')) {
+    e.respondWith(caches.open(VENDOR).then(async (c) => (await c.match(e.request)) || fetch(e.request)));
+    return;
+  }
+  e.respondWith(fetch(e.request).then((r) => {
+    if (r.ok) { const copy = r.clone(); e.waitUntil(caches.open(SHELL).then((c) => c.put(e.request, copy))); }
+    return r;
+  }).catch(async () => (await caches.match(e.request, { ignoreSearch: true })) || Response.error()));
+});
