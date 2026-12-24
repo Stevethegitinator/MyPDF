@@ -96,6 +96,7 @@ function fileMenu(btn) {
     ['Save PDF…', saveDialog, 'Ctrl S'], ['Export as images…', exportImages], ['Export tables to Excel…', exportTables], ['Split into several PDFs…', splitDialog], ['Print…', printDoc, 'Ctrl P'],
     ...(installEvent ? [null, ['Install MyPDF', install]] : []),
   ]);
+  $('.menu')?.append(h('p', { class: 'version' }, `Version ${APP_VERSION}`));
 }
 async function install() {
   if (!installEvent) return;
@@ -190,11 +191,23 @@ async function start() {
   // Clicking elsewhere finishes typing; the options panel may restyle it meanwhile.
   addEventListener('pointerdown', (e) => { if (App.editing && !e.target.closest('.editor, #panel, #toggle-panel, #viewer')) finishEditing(); }, true);
   addEventListener('beforeunload', (e) => { if (App.dirty) { e.preventDefault(); e.returnValue = ''; } });
+  $('#update button').onclick = () => location.reload(); // warns first if anything is unsaved
   await Metrics.init();
   // Installed app: "Open with MyPDF" from the computer's file manager.
   window.launchQueue?.setConsumer(async (p) => { if (p.files?.length) openFiles(await Promise.all(p.files.map((f) => f.getFile()))); });
   document.documentElement.dataset.ready = '1';
 }
 addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvent = e; $('#install').hidden = false; });
-if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch((e) => console.warn('Offline use is unavailable', e));
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+  const hadOne = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
+    // An installed app can stay open for days, so look again whenever it is brought back.
+    const look = () => { if (!document.hidden) reg.update().catch(() => { /* offline */ }); };
+    look(); addEventListener('visibilitychange', look); setInterval(look, 3600000);
+  }).catch((e) => console.warn('Offline use is unavailable', e));
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadOne) return;
+    if (!App.doc) location.reload(); else $('#update').hidden = false;
+  });
+}
 start();

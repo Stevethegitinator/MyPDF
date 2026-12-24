@@ -204,7 +204,8 @@ const AutoRead = {
   /** 'ready' when there is nothing (more) to read, otherwise 'reading'. */
   check(page, flats, runs) {
     const key = this.key(page);
-    const todo = flats.filter((f) => !runs.some((r) => r.str.trim() && overlaps(r, f)));
+    // A caption typed over a picture is fine; a scan that already carries its text is not read again.
+    const todo = flats.filter((f) => runs.filter((r) => overlaps(r, f)).reduce((n, r) => n + r.str.trim().length, 0) < 60);
     if (!todo.length || ocrWords(page).some((w) => !w.rot)) return 'ready';
     const known = this.done.get(key);
     if (Array.isArray(known)) {

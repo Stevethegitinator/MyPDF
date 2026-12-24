@@ -4,6 +4,8 @@
    of the page as it is displayed (after rotation). */
 'use strict';
 
+const APP_VERSION = 5; // raise together with VERSION in sw.js
+
 const $ = (sel, root = document) => root.querySelector(sel);
 const uid = () => Math.random().toString(36).slice(2, 10);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));

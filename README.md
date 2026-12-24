@@ -47,6 +47,8 @@ for PDF files.
 - Edit PDF works on photos and other pictures, but not on logos drawn with lines
   and curves. Merged table cells are split, with the text kept in the first.
 - Text recognition is English only.
+- When releasing, raise `APP_VERSION` in `js/core.js` and `VERSION` in `sw.js`
+  together, so that open and installed copies know to update.
 - Text in scripts such as Chinese or Arabic, and emoji, is saved as a picture.
 
 ## Code

@@ -60,7 +60,7 @@ const Panel = {
       h('button', { type: 'button', class: 'btn', onclick: () => setTool('picarea') }, 'Pick out a part'),
       h('div', { class: 'two' }, side('Width', 'w', 'size'), side('Height', 'h', 'size')),
       field('Angle', h('input', { type: 'number', min: -360, max: 360, value: Math.round(o.rot || 0), oninput: (e) => { if (e.target.value !== '' && Math.abs(e.target.value) <= 360) set({ rot: (Number(e.target.value) + 360) % 360 }, 'rot'); } }), 'row'),
-      opacity(), note('Drag a corner to resize. Hold Shift to stretch.'));
+      opacity(), note(!o.rot && o.w > 120 && o.h > 120 ? 'Double-click words in the picture to change them. Drag a corner to resize.' : 'Drag a corner to resize. Hold Shift to stretch.'));
     } else if (type === 'edit') {
       out.push(note('Click any text, picture or table on the page to change it.'), h('h3', {}, 'Not outlined?'), note('Drag a box around it, then choose picture or table.'),
         ...(Viewer.views.get(App.current)?.sheets || []).slice(0, 1).map((s) => h('button', { type: 'button', class: 'btn', onclick: () => { if (s.item) { setTool('select'); select(s.item); } else liftImage(pageById(App.current), Viewer.views.get(App.current), s); } }, 'Move the whole picture')),

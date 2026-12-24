@@ -201,9 +201,18 @@ const Viewer = {
         ...own.filter((i) => i.type !== 'image').map((i) => (i.type === 'text' ? target('', 'Edit this text', i, () => { setTool('select'); startTextEdit(page, i, Hist.begin(), true); })
           : target('whole', 'Edit this table', i, () => pick(i.id)))));
       if (page.id === App.current) { Panel.key = null; Panel.render(); }
+      if (this.wanted?.page === page.id && state === 'ready') { // clicked before the words were known
+        const { x, y } = this.wanted;
+        this.wanted = null;
+        const under = [...v.targets.children].map((el) => ({ el, b: ['left', 'top', 'width', 'height'].map((k) => parseFloat(el.style[k])) })).filter(({ b }) => x >= b[0] && x <= b[0] + b[2] && y >= b[1] && y <= b[1] + b[3]).sort((p, q) => p.b[2] * p.b[3] - q.b[2] * q.b[3])[0];
+        if (under) under.el.click(); else toast('Click one of the outlined words or pictures to change it.');
+      }
+      v.reading = state === 'reading';
       if (state === 'ready' && !v.targets.childElementCount && !v.sheets.length && page.id === App.current) toastOnce('Nothing was found to edit here. Drag a box around a picture or table to mark it.');
       return;
     }
+    if (page.id === App.current && !runs.some((r) => r.str.trim()) && (await pageGraphics(page).catch(() => ({ images: [] }))).images.some((i) => i.w > 120 && i.h > 120)) toastOnce('This page is a picture. Double-click its words to change them.');
+    if (v.textFor !== key) return;
     v.text.replaceChildren(...[...runs, ...words].map((r) => {
       measureCtx.font = `${r.h}px sans-serif`;
       const sx = r.w / (measureCtx.measureText(r.str).width || 1);
@@ -362,7 +371,7 @@ const Viewer = {
     const up = (ev) => {
       removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
       box.remove();
-      if (!area) return;
+      if (!area) { if (v.reading && ev.type === 'pointerup') this.wanted = { page: page.id, x: x0, y: y0 }; return; }
       // The drag may end on a target: do not also click it.
       const stop = (c) => { c.stopPropagation(); c.preventDefault(); };
       addEventListener('click', stop, { capture: true, once: true });
@@ -482,12 +491,24 @@ const Viewer = {
       if (!['highlight', 'whiteout', 'redact'].includes(tool)) { setTool('select'); App.selected = base.id; }
     });
   },
+  /** Double-clicking a picture that is part of the page edits whatever is under the pointer. */
+  async editUnder(page, v, e) {
+    const [x, y] = this.point(v, e), at = { x, y, w: 0, h: 0 };
+    if ((await pageRuns(page).catch(() => [])).some((r) => r.str.trim() && overlaps(at, r))) return; // real text: selects the word
+    const { images } = await pageGraphics(page);
+    if (!images.some((i) => overlaps(at, bounds(i)) && !isCovered(page, bounds(i)))) return;
+    getSelection().removeAllRanges();
+    this.wanted = { page: page.id, x, y };
+    setTool('edit');
+  },
   dbl(e) {
-    const el = e.target.closest('.l-items .item');
-    if (!el || App.tool !== 'select') return;
+    if (App.tool !== 'select' || e.target.closest('.editor, .handle, .l-forms > *')) return;
+    const el = e.target.closest('.l-items .item'), sheet = !el && e.target.closest('.page');
+    if (sheet) return this.editUnder(pageById(sheet.dataset.id), this.views.get(sheet.dataset.id), e);
+    if (!el) return;
     const f = findItem(el.dataset.id);
     if (f.item.type === 'text') startTextEdit(f.page, f.item);
-    if (f.item.type === 'image') isSheet(f.page, f.item).then((yes) => (yes ? setTool('edit') : cropImage(true)));
+    if (f.item.type === 'image') { const [x, y] = this.point(this.views.get(f.page.id), e); isSheet(f.page, f.item).then((yes) => { if (yes) { this.wanted = { page: f.page.id, x, y }; setTool('edit'); } else cropImage(true); }); }
     if (f.item.type === 'table') {
       const td = document.elementsFromPoint(e.clientX, e.clientY).find((q) => q.classList.contains('td'));
       startCellEdit(f.page, f.item, Number(td?.dataset.r || 0), Number(td?.dataset.c || 0));
@@ -509,7 +530,11 @@ function startTextEdit(page, it, before = Hist.begin(), back = false) {
   const area = h('textarea', {
     class: 'editor', value: it.text, spellcheck: true, 'aria-label': 'Text',
     style: { left: `${it.x}px`, top: `${it.y}px`, width: `${it.w}px`, height: `${it.h}px`, transform: `rotate(${it.rot || 0}deg)`, font: cssFont(it), lineHeight: `${it.size * it.lh}px`, color: it.color, textAlign: it.align, padding: `${TEXT_PAD}px`, background: it.bg || 'transparent' },
-    oninput: () => { it.text = area.value; fitItem(it); Object.assign(area.style, { left: `${it.x}px`, top: `${it.y}px`, height: `${it.h}px` }); },
+    oninput: () => {
+      it.text = area.value;
+      // A changed line grows sideways as the original would, rather than wrapping onto the next one.
+      if (back && !it.rot) it.w = Math.min(page.w - it.x, Math.max(it.w, ...it.text.split('\n').map((t) => Metrics.width(t, it) + TEXT_PAD * 2 + 1)));
+      fitItem(it); Object.assign(area.style, { left: `${it.x}px`, top: `${it.y}px`, width: `${it.w}px`, height: `${it.h}px` }); },
     onkeydown: (e) => { if (e.key === 'Escape') { e.stopPropagation(); finishEditing(); } },
   });
   App.editing = {
