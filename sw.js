@@ -1,4 +1,4 @@
-const VERSION = 6; // raise together with APP_VERSION in js/core.js: it tells open windows to update
+const VERSION = 7; // raise together with APP_VERSION in js/core.js: it tells open windows to update
 /* Offline support. The app's own files come from the network when there is one,
    so updates arrive by themselves; the large libraries come from the cache.
    Raise VENDOR when anything in vendor/ changes. */

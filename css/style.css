@@ -162,6 +162,9 @@ legend { padding: 0 0 6px; font-weight: 600; }
 .txt { width: 100%; height: 100%; white-space: pre; }
 .tbl { position: absolute; inset: 0; }
 .tr { display: flex; } .td { flex: none; white-space: pre; overflow: hidden; }
+/* the stamp is one thing: its parts must not catch clicks and drags */
+.stamp { position: absolute; inset: 0; }
+.item .stamp, .item .stamp * { pointer-events: none; }
 .edge { position: absolute; pointer-events: none; }
 .item.redact { background: rgb(0 0 0 / .72); outline: calc(var(--px, 1px) * 1.5) solid #d3362b; }
 .item.link { background: rgb(30 110 200 / .12); outline: var(--px, 1px) dashed #2a6fc0; overflow: hidden; }

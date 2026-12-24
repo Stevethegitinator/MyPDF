@@ -178,7 +178,7 @@ function itemContent(it) {
     return h('div', { class: 'pic', style: { transform: `scale(${it.flipX ? -1 : 1}, ${it.flipY ? -1 : 1})` } },
       h('img', { src: App.assets.get(it.asset).url, alt: '', draggable: false, style: { width: `${100 / c.w}%`, height: `${100 / c.h}%`, left: `${(-c.x / c.w) * 100}%`, top: `${(-c.y / c.h) * 100}%` } }));
   }
-  if (it.type === 'cert') return h('div', {}, certParts(it).map((p) => renderItem({ ...p, id: '' })));
+  if (it.type === 'cert') return h('div', { class: 'stamp' }, certParts(it).map((p) => renderItem({ ...p, id: '' })));
   if (it.type === 'table') {
     const { colW, rows } = layoutTable(it);
     const edge = h('div', { class: 'edge', style: { inset: `${-it.strokeW / 2}px`, border: `solid ${it.stroke}`, borderWidth: it.rules === 'rows' ? `${it.strokeW}px 0` : `${it.strokeW}px` } });
