@@ -30,6 +30,10 @@ for PDF files.
   no grid lines. In screenshots and scans, the words are read
   automatically and illustrations inside the flat picture are found too. Drag a
   box around anything that was missed.
+- **Sign** by drawing, typing in one of 16 handwriting styles, or from a picture.
+  Add a certificate to stamp the name, date and time, and seal the saved file with
+  a digital signature. The certificate is self-made, so it shows whether the file
+  was changed, not who the signer really is.
 - **Export tables** to an Excel file (File menu, one sheet per table), or copy one
   into Google Sheets.
 - **Organise**: merge, split, reorder, rotate, duplicate, delete, extract.
@@ -60,6 +64,7 @@ for PDF files.
 | `js/export.js` | Writing the PDF, redaction, forms, zip |
 | `js/viewer.js` | Page view, editing gestures, form filling |
 | `js/detect.js` | Finding pictures and tables in a page, making them editable |
+| `js/certificate.js` | Certificate stamp and digital signature |
 | `js/tables.js` | Table changes, Excel and Sheets export |
 | `js/pages.js`, `js/panel.js`, `js/dialogs.js`, `js/main.js` | Interface |
 | `sw.js`, `manifest.webmanifest` | Offline use and installing |

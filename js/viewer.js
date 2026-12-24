@@ -233,7 +233,7 @@ const Viewer = {
     if (isLine) it.pts.forEach(([x, y], i) => handle('end', x, y, { 'data-end': i }));
     else {
       const set = it.type === 'text' ? [[-1, 0], [1, 0]] : it.type === 'table' ? [[-1, 0], [1, 0], [0, 1]]
-        : it.type === 'image' && App.cropping !== it.id ? [[-1, -1], [1, -1], [1, 1], [-1, 1]]
+        : it.type === 'cert' || (it.type === 'image' && App.cropping !== it.id) ? [[-1, -1], [1, -1], [1, 1], [-1, 1]]
           : [[-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0]];
       const cur = ['ew', 'nwse', 'ns', 'nesw'];
       for (const [hx, hy] of set) {
@@ -439,7 +439,7 @@ const Viewer = {
       const [dx, dy] = rotVec(x - p0[0], y - p0[1], -(o.rot || 0));
       const min = it.type === 'table' ? 20 * it.cols.length : it.type === 'text' ? 20 : 6;
       let w = Math.max(min, o.w + hx * dx), hh = Math.max(6, o.h + hy * dy);
-      if (it.type === 'image' && !ev.shiftKey) { const s = Math.max(w / o.w, hh / o.h); w = o.w * s; hh = o.h * s; }
+      if (it.type === 'cert' || (it.type === 'image' && !ev.shiftKey)) { const s = Math.max(w / o.w, hh / o.h); w = o.w * s; hh = o.h * s; }
       if (it.type === 'table' && hy) { // every row stretches together
         const f = Math.max(0.1, (o.h + hy * dy) / o.h), rows = layoutTable(o).rows;
         it.rowOpts = o.cells.map((_, r) => ({ ...o.rowOpts?.[r], h: Math.max(8, rows[r].h * f) }));

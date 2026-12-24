@@ -16,7 +16,7 @@ const Panel = {
     const fk = root.contains(focus) && focus.dataset.k;
     const top = root.scrollTop, same = key === this.key;
     this.key = key;
-    $('#panel-title').textContent = { doc: 'Document', edit: 'Edit PDF', tablearea: 'Mark a table', picarea: 'Mark a picture', text: 'Text', image: 'Image', table: 'Table', ink: 'Pen', highlight: 'Highlight', rect: 'Rectangle', ellipse: 'Ellipse', line: 'Line', arrow: 'Arrow', link: 'Link', whiteout: 'White out', redact: 'Redact' }[type];
+    $('#panel-title').textContent = { doc: 'Document', edit: 'Edit PDF', tablearea: 'Mark a table', picarea: 'Mark a picture', text: 'Text', image: 'Image', cert: 'Signature', table: 'Table', ink: 'Pen', highlight: 'Highlight', rect: 'Rectangle', ellipse: 'Ellipse', line: 'Line', arrow: 'Arrow', link: 'Link', whiteout: 'White out', redact: 'Redact' }[type];
     root.replaceChildren(...(type === 'doc' ? this.doc() : this.item(type, sel)).filter(Boolean));
     if (same) root.scrollTop = top;
     if (fk) [...root.querySelectorAll('[data-k]')].find((e) => e.dataset.k === fk)?.focus();
@@ -43,6 +43,9 @@ const Panel = {
       out.push(font(), num('Size', 'size', 4, 400), h('div', { class: 'seg', role: 'group', 'aria-label': 'Style' }, styleBtn('bold', '<b>B</b>', 'Bold'), styleBtn('italic', '<i>I</i>', 'Italic'), styleBtn('underline', '<u>U</u>', 'Underline')),
         align(), colour('Colour', 'color'), optional('Background', 'bg', '#fff6c9'), num('Line spacing', 'lh', 0.8, 3, 0.1), opacity());
       if (sel) out.push(note('Double-click the text to edit it.'));
+    } else if (type === 'cert') {
+      const words = (label, prop) => field(label, h('input', { type: 'text', maxlength: 80, value: o[prop] || '', oninput: (e) => { if (prop === 'reason') set({ reason: e.target.value }, prop); else if (e.target.value.trim()) change(() => certItems(App.doc.pages).forEach((c) => { c.it.name = e.target.value; }), `${o.id}name`); } })); // every copy of the stamp has the same signer
+      out.push(words('Name', 'name'), words('Reason (optional)', 'reason'), opacity(), note('The date and time are set again when you save, and the PDF is sealed so that later changes can be detected. Add it last: changing the saved file removes the seal.'));
     } else if (type === 'image' && sel) {
       const b = (ic, label, fn, on) => h('button', { type: 'button', class: `icon-btn ${on ? 'on' : ''}`, title: label, 'aria-label': label, 'aria-pressed': on === undefined ? null : String(on), 'data-k': label, html: icon(ic), onclick: fn });
       const edit = (fn, key) => change(() => fn(o), key && `${o.id}${key}`);

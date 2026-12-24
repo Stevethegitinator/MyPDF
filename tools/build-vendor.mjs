@@ -4,7 +4,7 @@
 // where browsers block modules, fetch() and worker URLs.
 //
 //   npm i pdfjs-dist@4.10.38 @cantoo/pdf-lib@2.11.1 @pdf-lib/fontkit@1.1.1 \
-//         tesseract.js@7.0.0 @tesseract.js-data/eng@1.0.0 esbuild
+//         tesseract.js@7.0.0 @tesseract.js-data/eng@1.0.0 esbuild @fontsource/{dancing-script,...}
 //   node tools/build-vendor.mjs <path to that node_modules>
 import fs from 'node:fs';
 import path from 'node:path';
@@ -51,11 +51,17 @@ write('ocr.js', `${strip(read('tesseract.js/dist/tesseract.min.js'))}
 ;window.OCR_WORKER_SOURCE=${asString(worker)};
 window.OCR_ENG_MODEL=${JSON.stringify(read('@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz', 'base64'))};`);
 
+// Handwriting styles for typed signatures.
+const hands = ['dancing-script', 'great-vibes', 'caveat', 'sacramento', 'allura', 'homemade-apple', 'mr-dafoe', 'herr-von-muellerhoff', 'alex-brush', 'parisienne', 'satisfy', 'reenie-beanie', 'kristi', 'la-belle-aurore', 'mrs-saint-delafield', 'marck-script'];
+const title = (s) => s.split('-').map((w) => w[0].toUpperCase() + w.slice(1)).join(' ');
+write('sign-fonts.js', `window.SIGN_FONTS=${JSON.stringify(Object.fromEntries(hands.map((f) => [title(f), read(`@fontsource/${f}/files/${f}-latin-400-normal.woff2`, 'base64')])))};`);
+
 write('LICENSES.txt', [
   ['pdf.js (Apache-2.0)', 'pdfjs-dist/LICENSE'],
   ['Foxit fonts bundled with pdf.js', 'pdfjs-dist/standard_fonts/LICENSE_FOXIT'],
   ['Liberation fonts bundled with pdf.js', 'pdfjs-dist/standard_fonts/LICENSE_LIBERATION'],
   ['@cantoo/pdf-lib (MIT)', '@cantoo/pdf-lib/LICENSE.md'],
   ['tesseract.js, tesseract.js-core and the English model (Apache-2.0)', 'tesseract.js/LICENSE.md'],
+  ...hands.map((f) => [`${title(f)} font`, `@fontsource/${f}/LICENSE`]),
 ].map(([t, f]) => `===== ${t} =====\n\n${read(f)}`).join('\n\n')
   + '\n\n===== @pdf-lib/fontkit (MIT) =====\n\nhttps://github.com/Hopding/fontkit\n');

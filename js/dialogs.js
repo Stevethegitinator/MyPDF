@@ -22,7 +22,9 @@ async function saveDialog() {
   const pages = App.doc.pages, marks = pages.reduce((n, p) => n + p.items.filter((i) => i.type === 'redact').length, 0), redPages = pages.filter(isRedacted).length;
   const srcIds = new Set(pages.map((p) => p.src).filter(Boolean));
   let hasForm = false;
-  for (const id of srcIds) if (await App.sources.get(id).pdf.getFieldObjects().catch(() => null)) hasForm = true;
+  let wasSigned = false;
+  for (const id of srcIds) for (const f of Object.values((await App.sources.get(id).pdf.getFieldObjects().catch(() => null)) || {}).flat()) { if (f.type === 'signature') wasSigned = true; else hasForm = true; }
+  const signer = certItems(pages)[0]?.it.name;
   const name = h('input', { type: 'text', value: App.doc.name, required: true });
   const pw = h('input', { type: 'password', autocomplete: 'new-password' }), pw2 = h('input', { type: 'password', autocomplete: 'new-password' });
   const allow = Object.fromEntries([['print', 'Printing'], ['copy', 'Copying text and images'], ['edit', 'Editing']].map(([k, t]) => [k, { el: h('input', { type: 'checkbox', checked: true }), t }]));
@@ -35,6 +37,8 @@ async function saveDialog() {
     title: 'Save PDF', ok: 'Save PDF',
     body: [field('File name', name),
       marks > 0 && h('p', { class: 'callout' }, `${marks} redacted area${marks === 1 ? '' : 's'} on ${redPages} page${redPages === 1 ? '' : 's'} will be permanently removed from this file. ${redPages === 1 ? 'That page becomes a picture' : 'Those pages become pictures'}${hasForm ? ', and form fields become plain text' : ''}. Your original file is not changed.`),
+      signer && h('p', { class: 'callout' }, `This PDF will be signed by ${signer} with the date and time you save it. Changing the saved file afterwards breaks the signature.`),
+      wasSigned && h('p', { class: 'callout' }, 'A digital signature already in this PDF will no longer be valid in the new file. It stays visible as a picture. Your original file is not changed.'),
       hasForm && !marks && h('label', { class: 'check' }, lock, h('span', {}, 'Turn form fields into plain text')),
       h('label', { class: 'check' }, useSecurity, h('span', {}, 'Protect with a password')), secure],
     onOk: () => {
@@ -53,7 +57,7 @@ async function saveDialog() {
     const bytes = await buildPdf(pages, opts);
     download(pdfBlob(bytes), `${fileName(opts.name)}.pdf`);
     App.dirty = false;
-    toast(marks ? 'Saved. The redacted areas are gone from the new file.' : 'Saved');
+    toast(marks ? `${signer ? 'Signed and saved' : 'Saved'}. The redacted areas are gone from the new file.` : signer ? 'Signed and saved' : 'Saved');
   });
 }
 async function attempt(label, fn, cancellable) {
@@ -166,9 +170,22 @@ function insertAsset(asset, share) {
 }
 
 /* ---------- signature ---------- */
-let lastSignature = null;
+let lastSignature = null; // { asset, cert }
+const SIGN_STYLES = ['Dancing Script', 'Great Vibes', 'Caveat', 'Sacramento', 'Allura', 'Homemade Apple', 'Mr Dafoe', 'Herr Von Muellerhoff', 'Alex Brush', 'Parisienne', 'Satisfy', 'Reenie Beanie', 'Kristi', 'La Belle Aurore', 'Mrs Saint Delafield', 'Marck Script'];
+const signFamily = (name) => `"${name}", "Segoe Script", cursive`;
+let signFonts = null;
+const loadSignFonts = () => (signFonts ||= loadScript('vendor/sign-fonts.js').then(() => Promise.all(Object.entries(SIGN_FONTS).map(async ([name, data]) => document.fonts.add(await new FontFace(name, fromBase64(data)).load())))).catch((e) => { signFonts = null; throw e; }));
+const remembered = (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
+const remember = (k, v) => { try { localStorage.setItem(k, v); } catch { /* private window */ } };
+function placeSignature({ asset, cert }) {
+  lastSignature = { asset, cert };
+  if (!cert) return insertAsset(asset, 0.3);
+  const page = pageById(App.current), w = Math.min(250, page.w * 0.6);
+  insertItem({ id: uid(), type: 'cert', asset, ...cert, date: Date.now(), x: 0, y: 0, w, h: w * 0.3, rot: 0, opacity: 1 });
+}
 async function signDialog() {
-  let mode = 'draw', picked = null, colour = '#14233c', strokes = [];
+  let mode = 'draw', picked = null, colour = '#14233c', strokes = [], style = remembered('mypdf-sign-style') || SIGN_STYLES[0];
+  if (!SIGN_STYLES.includes(style)) style = SIGN_STYLES[0];
   const pad = h('canvas', { class: 'sign-pad', width: 1200, height: 420, 'aria-label': 'Draw your signature here' }), g = pad.getContext('2d');
   const paint = () => {
     g.clearRect(0, 0, 1200, 420); g.strokeStyle = g.fillStyle = colour; g.lineWidth = 7; g.lineCap = g.lineJoin = 'round';
@@ -181,37 +198,54 @@ async function signDialog() {
   const at = (e) => { const b = pad.getBoundingClientRect(); return [((e.clientX - b.left) / b.width) * 1200, ((e.clientY - b.top) / b.height) * 420]; };
   pad.onpointerdown = (e) => { pad.setPointerCapture(e.pointerId); strokes.push([at(e)]); paint(); };
   pad.onpointermove = (e) => { if (pad.hasPointerCapture(e.pointerId)) { strokes[strokes.length - 1].push(at(e)); paint(); } };
-  const scripts = '"Snell Roundhand", "Segoe Script", "Brush Script MT", "Dancing Script", "URW Chancery L", cursive';
-  const typed = h('input', { type: 'text', placeholder: 'Your name', class: 'sign-type', style: { fontFamily: scripts } });
+  const choices = SIGN_STYLES.map((name) => h('button', { type: 'button', role: 'radio', class: 'sign-style', title: name, 'aria-label': name, style: { fontFamily: signFamily(name) }, onclick: () => { style = name; preview(); } }));
+  const typed = h('input', { type: 'text', placeholder: 'Your name', maxlength: 80, value: remembered('mypdf-name'), oninput: () => preview() });
+  const preview = () => choices.forEach((b, i) => { b.textContent = typed.value.trim() || 'Your name'; b.style.color = colour; b.classList.toggle('on', SIGN_STYLES[i] === style); b.setAttribute('aria-checked', String(SIGN_STYLES[i] === style)); });
+  const certName = h('input', { type: 'text', maxlength: 80, value: typed.value, autocomplete: 'name' }), reason = h('input', { type: 'text', maxlength: 80, placeholder: 'For example: I approve this document' });
+  const certBox = h('div', { class: 'group', hidden: true }, h('div', { class: 'two' }, field('Full name', certName), field('Reason (optional)', reason)),
+    h('p', { class: 'note' }, 'Adds your name, the date and the time, and seals the PDF when you save so later changes can be detected. The certificate is made on this device, so other PDF apps will say your identity isn’t verified.'));
+  const useCert = h('input', { type: 'checkbox', onchange: () => { certBox.hidden = !useCert.checked; if (useCert.checked && !certName.value) certName.value = typed.value; } });
   const img = h('img', { class: 'sign-img', alt: 'Chosen signature', hidden: true });
   const views = {
     draw: h('div', {}, pad, h('button', { type: 'button', class: 'link-btn', onclick: () => { strokes = []; paint(); } }, 'Clear')),
-    type: h('div', {}, field('Name', typed)),
+    type: h('div', {}, field('Name', typed), h('div', { class: 'sign-styles', role: 'radiogroup', 'aria-label': 'Handwriting style' }, choices)),
     image: h('div', {}, h('button', { type: 'button', class: 'btn', onclick: async () => { const [f] = await pickFiles('image/*', false); if (f) { try { picked = await addImageAsset(f); img.src = App.assets.get(picked).url; img.hidden = false; } catch (e) { toast(e.message, 'error'); } } } }, 'Choose image'), img),
   };
   const tabs = h('div', { class: 'seg', role: 'group', 'aria-label': 'Signature type' });
   const show = () => {
     for (const k in views) views[k].hidden = k !== mode;
+    if (mode === 'type') { preview(); loadSignFonts().catch((e) => { console.warn('Signature styles', e); toast('The handwriting styles could not be loaded.', 'error'); }); }
     tabs.replaceChildren(...[['draw', 'Draw'], ['type', 'Type'], ['image', 'Image']].map(([k, t]) => h('button', { type: 'button', class: k === mode ? 'on' : '', 'aria-pressed': String(k === mode), onclick: () => { mode = k; show(); } }, t)));
   };
   show();
-  const ink = field('Ink', h('input', { type: 'color', value: colour, oninput: (e) => { colour = e.target.value; paint(); } }), 'row');
-  const asset = await dialog({
-    title: 'Add a signature', ok: 'Place signature', body: [lastSignature && h('button', { type: 'button', class: 'btn', onclick: (e) => { e.target.closest('dialog').close(); insertAsset(lastSignature, 0.3); } }, 'Use the last one again'), tabs, ...Object.values(views), ink],
+  const ink = field('Ink', h('input', { type: 'color', value: colour, oninput: (e) => { colour = e.target.value; paint(); preview(); } }), 'row');
+  const placed = await dialog({
+    title: 'Add a signature', ok: 'Place signature', body: [lastSignature && h('button', { type: 'button', class: 'btn', onclick: (e) => { e.target.closest('dialog').close(); placeSignature(lastSignature); } }, 'Use the last one again'), tabs, ...Object.values(views), ink,
+      h('label', { class: 'check' }, useCert, h('span', {}, 'Add a certificate with the date and time')), certBox],
     onOk: async () => {
-      if (mode === 'image') { if (!picked) throw new Error('Choose an image first.'); return picked; }
+      const cert = useCert.checked ? { name: certName.value.trim(), reason: reason.value.trim() } : null;
+      if (cert) {
+        if (!cert.name) throw new Error('Enter your full name for the certificate.');
+        const other = certItems(App.doc.pages).find(({ it }) => it.name !== cert.name);
+        if (other) throw new Error(`${other.it.name} is already signing this PDF with a certificate, and it can hold only one. Turn the certificate off to add a plain signature.`);
+        remember('mypdf-name', cert.name);
+      }
+      if (mode === 'image') { if (!picked) throw new Error('Choose an image first.'); return { asset: picked, cert }; }
       let c = pad;
       if (mode === 'type') {
-        if (!typed.value.trim()) throw new Error('Type your name first.');
-        c = h('canvas', { width: 2400, height: 420 });
-        const t = c.getContext('2d'); let size = 200;
-        do { t.font = `${size}px ${scripts}`; size -= 10; } while (t.measureText(typed.value).width > 2300 && size > 20);
-        t.fillStyle = colour; t.textBaseline = 'middle'; t.fillText(typed.value, 50, 210);
+        const name = typed.value.trim();
+        if (!name) throw new Error('Type your name first.');
+        await loadSignFonts().catch(() => { /* falls back to the device's own handwriting font */ });
+        remember('mypdf-name', name); remember('mypdf-sign-style', style);
+        c = h('canvas', { width: 2400, height: 800 });
+        const t = c.getContext('2d'); let size = 260;
+        do { t.font = `${size}px ${signFamily(style)}`; size -= 10; } while (t.measureText(name).width > 2000 && size > 20);
+        t.fillStyle = colour; t.textBaseline = 'alphabetic'; t.fillText(name, 200, 480);
       } else if (!strokes.length) throw new Error('Draw your signature first.');
-      return addImageAsset(await canvasBlob(trimCanvas(c)));
+      return { asset: await addImageAsset(await canvasBlob(trimCanvas(c))), cert };
     },
   });
-  if (asset) { lastSignature = asset; insertAsset(asset, 0.3); }
+  if (placed) placeSignature(placed);
 }
 function trimCanvas(c) {
   const { width: w, height: H } = c, d = c.getContext('2d').getImageData(0, 0, w, H).data;

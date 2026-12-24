@@ -110,6 +110,13 @@ async function drawItem(out, res, page, it) {
       if (it.flipX || it.flipY) page.pushOperators(L.concatTransformationMatrix(it.flipX ? -1 : 1, 0, 0, it.flipY ? -1 : 1, it.flipX ? it.w : 0, it.flipY ? -it.h : 0));
       page.drawImage(await res.image(it), { x: 0, y: -it.h, width: it.w, height: it.h, opacity });
       break;
+    case 'cert':
+      for (const p of certParts(it)) {
+        page.pushOperators(L.pushGraphicsState(), L.concatTransformationMatrix(1, 0, 0, 1, p.x, -p.y));
+        await drawItem(out, res, page, p);
+        page.pushOperators(L.popGraphicsState());
+      }
+      break;
     case 'whiteout': box(it.fill); break;
     case 'highlight': box(it.color, { blendMode: L.BlendMode.Multiply }); break;
     case 'rect': if (it.fill || it.strokeW) page.drawRectangle({ x: 0, y: -it.h, width: it.w, height: it.h, ...fill, ...stroke }); break;
@@ -372,7 +379,12 @@ async function pictureOfSourcePage(page) {
 }
 
 /* ---------- the whole document ---------- */
-async function buildPdf(pages, { flatten = false, ignoreRedactions = false, security = null } = {}) {
+async function buildPdf(pages, options = {}) {
+  if (sealTime || !certItems(pages).length) return writePdf(pages, options);
+  sealTime = new Date();
+  try { return await writePdf(pages, options); } finally { sealTime = null; }
+}
+async function writePdf(pages, { flatten = false, ignoreRedactions = false, security = null } = {}) {
   const redacted = ignoreRedactions ? [] : pages.filter(isRedacted);
   const pictures = redacted.length ? await redactedPictures(redacted) : new Map();
   if (redacted.length) flatten = true; // field values could repeat what was redacted
@@ -388,6 +400,7 @@ async function buildPdf(pages, { flatten = false, ignoreRedactions = false, secu
     const src = App.sources.get(srcId);
     try {
       const srcDoc = await L.PDFDocument.load(src.bytes, { password: src.password, updateMetadata: false });
+      retireSignatures(srcDoc);
       await applyForm(src, srcDoc, flatten).catch((e) => {
         if (redacted.length) throw e;
         console.warn('Form', e);
@@ -421,6 +434,7 @@ async function buildPdf(pages, { flatten = false, ignoreRedactions = false, secu
   }
 
   const refById = new Map(), later = [];
+  let seal = null;
   for (const page of pages) {
     let pdfPage, matrix = [1, 0, 0, 1, 0, 0];
     const s = page.src && !pictures.has(page.id) ? plan.get(page.src) : null;
@@ -454,6 +468,11 @@ async function buildPdf(pages, { flatten = false, ignoreRedactions = false, secu
       : [...words, ...page.items.filter((i) => i.type !== 'redact' && i.type !== 'link'), ...decorations(page)];
     if (items.length) await drawAll(out, res, pdfPage, matrix, page, items);
 
+    const stamp = !seal && !ignoreRedactions && page.items.find((i) => i.type === 'cert');
+    if (stamp) {
+      const b = bounds(stamp), [x1, y1] = apply(matrix, b.x, page.h - b.y - b.h), [x2, y2] = apply(matrix, b.x + b.w, page.h - b.y);
+      seal = { it: stamp, pdfPage, rect: [Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2)] };
+    }
     for (const it of page.items.filter((i) => i.type === 'link' && !hidden(i))) {
       later.push(() => {
         const b = bounds(it);
@@ -478,8 +497,10 @@ async function buildPdf(pages, { flatten = false, ignoreRedactions = false, secu
     if (info?.Author) out.setAuthor(info.Author);
   }
   out.setProducer('MyPDF'); out.setCreator('MyPDF');
+  if (seal) addSeal(out, seal, sealTime);
   if (security) out.encrypt(security);
-  return out.save();
+  if (!seal) return out.save();
+  return fillSeal(await out.save({ useObjectStreams: false }), seal.it.name, sealTime);
 }
 
 /* ---------- zip, for exports that make several files ---------- */
