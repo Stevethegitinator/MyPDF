@@ -53,14 +53,11 @@ const Pages = {
     change(() => {
       for (const p of list) {
         const { w, h: H } = p;
+        const words = clone(ocrWords(p)).map((x) => turnItem(x, w, H));
         p.items.forEach((it) => turnItem(it, w, H));
-        if (p.ocr) {
-          const words = clone(App.assets.get(p.ocr).words).map((x) => turnItem(x, w, H));
-          p.ocr = uid();
-          App.assets.set(p.ocr, { words });
-        }
         p.w = H; p.h = w;
         if (p.src) p.rot = (p.rot + 90) % 360;
+        if (p.ocr) setOcr(p, words);
       }
     });
   },

@@ -52,6 +52,7 @@ const Panel = {
           h('button', { type: 'button', class: 'btn', onclick: () => edit(uncrop) }, 'Show whole picture'));
         return out;
       }
+      if (!o.rot && o.w > 120 && o.h > 120) out.push(h('button', { type: 'button', class: 'btn primary', onclick: () => setTool('edit') }, 'Edit what’s inside'));
       out.push(h('div', { class: 'tools-row' }, b('rotateleft', 'Rotate left', () => edit(() => { o.rot = ((o.rot || 0) + 270) % 360; })), b('rotate', 'Rotate right', () => edit(() => { o.rot = ((o.rot || 0) + 90) % 360; })),
         b('fliph', 'Flip left to right', () => edit(() => { o.flipX = !o.flipX; }), !!o.flipX), b('flipv', 'Flip top to bottom', () => edit(() => { o.flipY = !o.flipY; }), !!o.flipY)),
       h('button', { type: 'button', class: 'btn', onclick: () => cropImage(true) }, h('span', { html: icon('crop'), style: { display: 'grid' } }), 'Crop'),
@@ -61,8 +62,9 @@ const Panel = {
       field('Angle', h('input', { type: 'number', min: -360, max: 360, value: Math.round(o.rot || 0), oninput: (e) => { if (e.target.value !== '' && Math.abs(e.target.value) <= 360) set({ rot: (Number(e.target.value) + 360) % 360 }, 'rot'); } }), 'row'),
       opacity(), note('Drag a corner to resize. Hold Shift to stretch.'));
     } else if (type === 'edit') {
-      out.push(note('Click any text, picture or table on the page to change it.'), h('h3', {}, 'Not outlined?'), note('Drag a box around it, then choose picture or table. In a scan or screenshot, Recognise text makes the words editable too.'),
-        h('button', { type: 'button', class: 'btn', onclick: () => setTool('picarea') }, 'Mark a picture'), h('button', { type: 'button', class: 'btn', onclick: () => setTool('tablearea') }, 'Mark a table'), h('button', { type: 'button', class: 'btn', onclick: recogniseDialog }, 'Recognise text'),
+      out.push(note('Click any text, picture or table on the page to change it.'), h('h3', {}, 'Not outlined?'), note('Drag a box around it, then choose picture or table.'),
+        ...(Viewer.views.get(App.current)?.sheets || []).slice(0, 1).map((s) => h('button', { type: 'button', class: 'btn', onclick: () => { if (s.item) { setTool('select'); select(s.item); } else liftImage(pageById(App.current), Viewer.views.get(App.current), s); } }, 'Move the whole picture')),
+        h('button', { type: 'button', class: 'btn', onclick: () => setTool('picarea') }, 'Mark a picture'), h('button', { type: 'button', class: 'btn', onclick: () => setTool('tablearea') }, 'Mark a table'),
         note('The original stays in the file, hidden underneath. To remove something private, use Redact.'));
     } else if (type === 'picarea') out.push(note('Drag a box around the part you want. It becomes its own picture that you can move, resize or delete.'));
     else if (type === 'tablearea') out.push(note('Drag a box around the table. For a scan, run Recognise text first.'));

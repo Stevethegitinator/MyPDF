@@ -230,11 +230,9 @@ async function recogniseDialog() {
   if (!go) return;
   await attempt('Loading text recognition…', async (say, cancelled) => {
     let pages = go === 'all' ? App.doc.pages : go === 'cur' ? Pages.targets() : [];
-    if (go === 'scan') for (const p of App.doc.pages) if (!p.ocr && !(await pageRuns(p)).some((r) => r.str.trim()) && (p.src || p.items.some((i) => i.type === 'image'))) pages.push(p);
+    if (go === 'scan') for (const p of App.doc.pages) if (!ocrWords(p).length && !(await pageRuns(p)).some((r) => r.str.trim()) && (p.src || p.items.some((i) => i.type === 'image'))) pages.push(p);
     if (!pages.length) return toast('Every page already has text.');
-    await loadScript('vendor/ocr.js');
-    const url = URL.createObjectURL(new Blob([OCR_WORKER_SOURCE], { type: 'text/javascript' }));
-    const worker = await Tesseract.createWorker([{ code: 'eng', data: fromBase64(OCR_ENG_MODEL) }], 1, { workerPath: url, workerBlobURL: false, corePath: url, cacheMethod: 'none' });
+    const { worker, end } = await startOcr();
     const results = new Map();
     try {
       for (const [i, p] of pages.entries()) {
@@ -242,22 +240,30 @@ async function recogniseDialog() {
         say(`Reading page ${i + 1} of ${pages.length}`);
         results.set(p.id, await recognisePage(worker, p));
       }
-    } finally { await worker.terminate(); URL.revokeObjectURL(url); }
+    } finally { await end(); }
     const total = [...results.values()].reduce((n, w) => n + w.length, 0);
     if (!results.size) return;
-    change(() => { for (const [id, words] of results) { const a = uid(); App.assets.set(a, { words }); pageById(id).ocr = words.length ? a : null; } });
+    change(() => { for (const [id, words] of results) setOcr(pageById(id), words); });
     toast(total ? `Found ${total} word${total === 1 ? '' : 's'} on ${results.size} page${results.size === 1 ? '' : 's'}` : 'No readable text was found.');
   }, true);
+}
+async function startOcr() {
+  await loadScript('vendor/ocr.js');
+  const url = URL.createObjectURL(new Blob([OCR_WORKER_SOURCE], { type: 'text/javascript' }));
+  const worker = await Tesseract.createWorker([{ code: 'eng', data: fromBase64(OCR_ENG_MODEL) }], 1, { workerPath: url, workerBlobURL: false, corePath: url, cacheMethod: 'none' });
+  return { worker, end: async () => { await worker.terminate(); URL.revokeObjectURL(url); } };
 }
 async function recognisePage(worker, page) {
   const scale = Math.min(300 / 72, 4200 / Math.max(page.w, page.h)), canvas = await paintFlat(page, scale);
   const { data } = await worker.recognize(canvas, {}, { blocks: true, text: false });
   const words = [];
-  for (const b of data.blocks || []) for (const par of b.paragraphs) for (const line of par.lines) for (const w of line.words) {
+  let n = 0;
+  for (const b of data.blocks || []) for (const par of b.paragraphs) for (const line of par.lines) { n++; for (const w of line.words) {
     if (!w.text.trim() || w.confidence < 30) continue;
     const flat = line.bbox.y1 - line.bbox.y0 < (w.bbox.y1 - w.bbox.y0) * 1.8 ? line.bbox : w.bbox; // skewed lines have tall boxes
-    words.push({ type: 'ocr', t: w.text, x: w.bbox.x0 / scale, y: flat.y0 / scale, w: (w.bbox.x1 - w.bbox.x0) / scale, h: (flat.y1 - flat.y0) / scale, rot: 0 });
-  }
+    const bl = line.baseline, along = (w.bbox.x0 - bl.x0) / (bl.x1 - bl.x0 || 1);
+    words.push({ type: 'ocr', line: n, base: (bl.y0 + (bl.y1 - bl.y0) * along) / scale, t: w.text, x: w.bbox.x0 / scale, y: flat.y0 / scale, w: (w.bbox.x1 - w.bbox.x0) / scale, h: (flat.y1 - flat.y0) / scale, rot: 0 });
+  } }
   return words;
 }
 
@@ -275,9 +281,9 @@ async function pageLines(page) {
       return { x: r.x + x1, y: r.y, w: x2 - x1, h: r.h };
     }),
   }));
-  if (page.ocr) {
+  if (ocrWords(page).length) {
     const lines = [];
-    for (const w of App.assets.get(page.ocr).words) {
+    for (const w of ocrWords(page)) {
       const l = lines[lines.length - 1], prev = l?.words[l.words.length - 1].w;
       if (prev && !w.rot && Math.abs(prev.y - w.y) < 2 && w.x > prev.x) { l.words.push({ w, at: l.str.length + 1 }); l.str += ` ${w.t}`; } else lines.push({ str: w.t, words: [{ w, at: 0 }] });
     }

@@ -449,7 +449,7 @@ async function buildPdf(pages, { flatten = false, ignoreRedactions = false, secu
 
     const marks = pictures.has(page.id) ? page.items.filter((i) => i.type === 'redact').map(bounds) : [];
     const hidden = (it) => marks.some((m) => overlaps(bounds(it), m, 1));
-    const words = page.ocr ? App.assets.get(page.ocr).words.filter((w) => !hidden(w)) : [];
+    const words = ocrWords(page).filter((w) => !hidden(w));
     const items = pictures.has(page.id) ? words
       : [...words, ...page.items.filter((i) => i.type !== 'redact' && i.type !== 'link'), ...decorations(page)];
     if (items.length) await drawAll(out, res, pdfPage, matrix, page, items);

@@ -40,6 +40,24 @@ async function pageRuns(page) {
 }
 
 /** Joins neighbouring runs into lines, keeping where each piece came from. */
+function ocrLines(words) {
+  const lines = [];
+  for (const w of words) {
+    const l = lines[lines.length - 1], gap = l && w.x - (l.x + l.w);
+    if (l && l.line === w.line && gap < Math.max(l.h, w.h) * 1.1) {
+      const y = Math.min(l.y, w.y);
+      l.str += ` ${w.str}`; l.w = w.x + w.w - l.x; l.h = Math.max(l.y + l.h, w.y + w.h) - y; l.y = y;
+    } else lines.push({ ...w, size: w.h, parts: [{ run: w, at: 0 }] });
+  }
+  return lines;
+}
+/** Is this picture a screenshot or scan, with things inside it to edit? */
+async function isSheet(page, it) {
+  if (it.rot || it.w < 120 || it.h < 120) return false;
+  const pic = { x: it.x, y: it.y, w: it.w, h: it.h, rot: 0, density: 1 };
+  await picturesInside(page, [pic]).catch(() => []);
+  return !!pic.flat;
+}
 function groupLines(runs) {
   const lines = [];
   for (const r of runs) {
@@ -150,21 +168,40 @@ const Viewer = {
     if (v.textFor === key) return;
     v.textFor = key;
     const runs = await pageRuns(page).catch(() => []);
-    const words = page.ocr ? App.assets.get(page.ocr).words.map((w) => ({ ...w, str: `${w.t} `, family: 'sans-serif' })) : [];
+    const words = ocrWords(page).map((w) => ({ ...w, str: `${w.t} `, family: 'sans-serif' }));
     if (v.textFor !== key) return;
     v.targets.replaceChildren();
     if (App.tool === 'edit') {
       v.text.replaceChildren();
-      const wordRuns = words.filter((w) => !isWordCovered(page, w)).map((w) => ({ ...w, size: w.h, base: w.y + w.h, str: w.t }));
-      const [pictures, tables] = await Promise.all([pagePictures(page, wordRuns), findTables(page)]).catch((e) => { console.warn('Page objects', e); return [[], []]; });
+      const readable = () => {
+        const list = ocrWords(page), usual = list.map((w) => w.h).sort((x, y) => x - y)[list.length >> 1];
+        // One or two huge "letters" are nearly always a drawing that was misread.
+        return list.filter((w) => !w.rot && !(w.t.length < 3 && w.h > usual * 2) && !isWordCovered(page, w)).map((w) => ({ ...w, str: w.t }));
+      };
+      const [found, tables] = await Promise.all([pagePictures(page, readable()), findTables(page)]).catch((e) => { console.warn('Page objects', e); return [{ whole: [], added: [], inside: [] }, []]; });
       if (v.textFor !== key) return;
-      const lines = [...groupLines(runs).filter((l) => !isCovered(page, l)), ...groupLines(wordRuns)].filter((l) => !l.rot && !tables.some((t) => overlaps({ x: l.x + l.w / 2, y: l.y + l.h / 2, w: 0, h: 0 }, t)));
+      const all = [...found.whole, ...found.added], flats = all.filter((i) => i.flat), state = AutoRead.check(page, flats, runs), wordRuns = readable();
+      const free = (l) => !tables.some((t) => overlaps({ x: l.x + l.w / 2, y: l.y + l.h / 2, w: 0, h: 0 }, t));
+      const lines = [...groupLines(runs).filter((l) => !l.rot && !isCovered(page, l)), ...ocrLines(wordRuns)].filter(free);
+      const inside = found.inside.filter((b) => !wordRuns.some((w) => overlaps(w, b) && w.w * w.h > b.w * b.h * 0.6));
+      // Clicking a screenshot or scan should pick what is in it, not the whole sheet. That has its own button.
+      const sheet = (i) => i.flat && (state === 'reading' || lines.filter((l) => overlaps(l, i)).length > 2);
+      v.sheets = all.filter(sheet);
       const target = (cls, label, b, onclick) => h('button', { class: `line-target ${cls}`, 'aria-label': label, title: label, style: { left: `${b.x}px`, top: `${b.y}px`, width: `${b.w}px`, height: `${b.h}px`, transform: b.rot ? `rotate(${b.rot}deg)` : '' }, onclick });
+      const pick = (id) => { setTool('select'); select(id); };
+      const own = page.items.filter((i) => ['image', 'text', 'table'].includes(i.type) && !v.sheets.some((s) => s.item === i.id));
+      const pictures = found.whole.filter((i) => !sheet(i));
       v.targets.replaceChildren(
         ...pictures.map((i) => target('picture', 'Edit this picture', i, () => liftImage(page, v, i))),
+        // smaller pictures go on top, so one inside another can still be clicked
+        ...[...inside, ...own.filter((i) => i.type === 'image')].sort((a, b) => b.w * b.h - a.w * a.h).map((i) => target('picture', 'Edit this picture', i, () => (i.inside ? liftImage(page, v, i) : pick(i.id)))),
         ...tables.map((t) => target('whole', 'Edit this table', t, (e) => liftTable(page, v, t, e.detail ? this.point(v, e) : null))),
-        ...lines.map((l) => target('', `Edit “${l.str}”`, { x: l.x - 2, y: l.y - 1, w: l.w + 4, h: l.h + 2 }, () => replaceLine(page, v, l))));
-      if (!lines.length && !tables.length && !pictures.length && page.id === App.current) toastOnce('Nothing was found to edit here. For a scan, run Recognise text, or drag a box around a picture.');
+        ...lines.map((l) => target('', `Edit “${l.str}”`, { x: l.x - 2, y: l.y - 1, w: l.w + 4, h: l.h + 2 }, () => replaceLine(page, v, l))),
+        // things already changed or added can be picked up again
+        ...own.filter((i) => i.type !== 'image').map((i) => (i.type === 'text' ? target('', 'Edit this text', i, () => { setTool('select'); startTextEdit(page, i, Hist.begin(), true); })
+          : target('whole', 'Edit this table', i, () => pick(i.id)))));
+      if (page.id === App.current) { Panel.key = null; Panel.render(); }
+      if (state === 'ready' && !v.targets.childElementCount && !v.sheets.length && page.id === App.current) toastOnce('Nothing was found to edit here. Drag a box around a picture or table to mark it.');
       return;
     }
     v.text.replaceChildren(...[...runs, ...words].map((r) => {
@@ -450,7 +487,7 @@ const Viewer = {
     if (!el || App.tool !== 'select') return;
     const f = findItem(el.dataset.id);
     if (f.item.type === 'text') startTextEdit(f.page, f.item);
-    if (f.item.type === 'image') cropImage(true);
+    if (f.item.type === 'image') isSheet(f.page, f.item).then((yes) => (yes ? setTool('edit') : cropImage(true)));
     if (f.item.type === 'table') {
       const td = document.elementsFromPoint(e.clientX, e.clientY).find((q) => q.classList.contains('td'));
       startCellEdit(f.page, f.item, Number(td?.dataset.r || 0), Number(td?.dataset.c || 0));
@@ -465,7 +502,8 @@ const toldOnce = new Set();
 function toastOnce(m) { if (!toldOnce.has(m)) { toldOnce.add(m); toast(m); } }
 
 /* ---------- editing text in place ---------- */
-function startTextEdit(page, it, before = Hist.begin()) {
+/** With `back`, finishing returns to "Edit PDF" so the next thing can be clicked straight away. */
+function startTextEdit(page, it, before = Hist.begin(), back = false) {
   App.selected = it.id;
   const v = Viewer.views.get(page.id);
   const area = h('textarea', {
@@ -479,7 +517,8 @@ function startTextEdit(page, it, before = Hist.begin()) {
     restyle: () => Object.assign(area.style, { font: cssFont(it), lineHeight: `${it.size * it.lh}px`, color: it.color, textAlign: it.align, background: it.bg || 'transparent', height: `${fitItem(it).h}px` }),
     finish: () => {
       if (!it.text.trim()) { page.items.splice(page.items.indexOf(it), 1); App.selected = null; }
-      if (!Hist.end(before)) refresh();
+      const changed = Hist.end(before);
+      if (back) setTool('edit'); else if (!changed) refresh();
     },
   };
   refresh();
@@ -560,16 +599,17 @@ async function replaceLine(page, v, line) {
     font: /cour|mono|consol/.test(name) ? 'mono' : /times|serif|roman|georgia|garamond|cambria|minion|palatino|cmr/.test(name.replace('sans-serif', '')) ? 'serif' : 'sans',
     bold: !!font.bold || !!font.black || /bold|black|semibold|heavy/.test(name), italic: !!font.italic || /italic|oblique/.test(name), underline: false, align: 'left', bg: null,
   };
+  // Recognised words come without a font size: choose the one that fills the same width.
+  if (run.t) it.size = Math.round(clamp((line.w / (Metrics.width(line.str, { ...it, size: 100 }) || 1)) * 100, line.h * 0.6, line.h * 1.5) * 10) / 10;
   const [asc, desc] = FONT_METRICS[it.font];
   it.x = line.x - TEXT_PAD;
   it.y = line.base - TEXT_PAD - (it.size * it.lh - (asc + desc) * it.size) / 2 - asc * it.size;
-  if (run.t) it.y = line.y - TEXT_PAD; // recognised words have no known baseline
   it.w = Math.min(page.w - it.x, Math.max(line.w, Metrics.width(line.str, it)) + TEXT_PAD * 2 + 1);
   it.h = 0;
   it.h = layoutText(it).h;
   page.items.push({ id: uid(), type: 'whiteout', x: line.x - 1, y: line.y - 0.5, w: line.w + 2, h: line.h + 1, rot: 0, opacity: 1, fill: bg }, it);
   setTool('select');
-  startTextEdit(page, it, before);
+  startTextEdit(page, it, before, true);
 }
 function sampleColours(canvas, page, r, exact = false) {
   const s = canvas.width / page.w, hex = (c) => `#${c.map((x) => x.toString(16).padStart(2, '0')).join('')}`;

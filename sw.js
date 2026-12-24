@@ -19,7 +19,8 @@ self.addEventListener('fetch', (e) => {
     e.respondWith(caches.open(VENDOR).then(async (c) => (await c.match(e.request)) || fetch(e.request)));
     return;
   }
-  e.respondWith(fetch(e.request).then((r) => {
+  // Always check for a newer copy, or an update could take ten minutes to show.
+  e.respondWith(fetch(url.href, { cache: 'no-cache' }).then((r) => {
     if (r.ok) { const copy = r.clone(); e.waitUntil(caches.open(SHELL).then((c) => c.put(e.request, copy))); }
     return r;
   }).catch(async () => (await caches.match(e.request, { ignoreSearch: true })) || Response.error()));

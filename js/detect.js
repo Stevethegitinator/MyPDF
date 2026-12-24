@@ -155,6 +155,7 @@ async function picturesInside(page, pictures) {
       if (on) { cells[r * cols + c] = 1; filled++; }
     }
     if (filled > cols * rows * 0.6) continue; // a photo, not a page
+    pic.flat = true;
     for (let s = 0; s < cells.length; s++) {
       if (cells[s] !== 1) continue;
       const queue = [s], lines = new Set();
@@ -179,12 +180,60 @@ async function picturesInside(page, pictures) {
 /** Pictures that can be picked up: in the original page, or added and still flat. */
 async function pagePictures(page, words) {
   const { images } = await pageGraphics(page);
-  const whole = images.filter((i) => !isCovered(page, bounds(i)));
-  const added = page.items.filter((i) => i.type === 'image' && !i.rot).map((i) => ({ x: i.x, y: i.y, w: i.w, h: i.h, rot: 0, density: (App.assets.get(i.asset).w * (i.crop?.w || 1)) / i.w }));
-  const inside = (await picturesInside(page, [...whole, ...added])).filter((b) => !words.some((w) => overlaps(w, b) && w.w * w.h > b.w * b.h * 0.6));
-  // A scan is one big picture: once its words are known, those are what you want to click.
-  return [...whole.filter((i) => !(words.length && i.w * i.h > page.w * page.h * 0.85)), ...inside];
+  const whole = images.filter((i) => !isCovered(page, bounds(i))).map((i) => ({ ...i, flat: false }));
+  const added = page.items.filter((i) => i.type === 'image' && !i.rot).map((i) => ({ item: i.id, x: i.x, y: i.y, w: i.w, h: i.h, rot: 0, density: (App.assets.get(i.asset).w * (i.crop?.w || 1)) / i.w }));
+  const inside = (await picturesInside(page, [...whole, ...added])).filter((b) => !words.some((w) => overlaps(w, b) && w.w * w.h > b.w * b.h * 0.6)
+    && !added.some((i) => holds(b, i) && i.w * i.h > b.w * b.h * 0.6)); // already a picture of its own
+  return { whole, added, inside };
 }
+
+/* ---------- reading the words in flat pictures ---------- */
+/** Recognised words only count while the pictures they were read from stay put. */
+const pictureLayout = (page) => JSON.stringify([page.rot, page.items.filter((i) => i.type === 'image' && i.w > 120 && i.h > 120).map((i) => [i.asset, i.x, i.y, i.w, i.h, i.rot || 0, i.crop, i.flipX, i.flipY])]);
+const ocrWords = (page) => (page.ocr && page.ocrFor === pictureLayout(page) ? App.assets.get(page.ocr).words : []);
+function setOcr(page, words) {
+  page.ocr = words.length ? uid() : null;
+  if (page.ocr) App.assets.set(page.ocr, { words });
+  page.ocrFor = pictureLayout(page);
+}
+
+/** Reads screenshots and scans in the background while "Edit PDF" is on. */
+const AutoRead = {
+  done: new Map(), queue: Promise.resolve(), worker: null, busy: 0,
+  key: (page) => `${page.id}|${page.src}|${pictureLayout(page)}`,
+  /** 'ready' when there is nothing (more) to read, otherwise 'reading'. */
+  check(page, flats, runs) {
+    const key = this.key(page);
+    const todo = flats.filter((f) => !runs.some((r) => r.str.trim() && overlaps(r, f)));
+    if (!todo.length || ocrWords(page).some((w) => !w.rot)) return 'ready';
+    const known = this.done.get(key);
+    if (Array.isArray(known)) {
+      if (!known.length || known.length < ocrWords(page).length / 2) return 'ready';
+      setOcr(page, known); // read before, for example ahead of an undo
+      return 'ready';
+    }
+    if (known !== 'reading') { this.done.set(key, 'reading'); this.queue = this.queue.then(() => this.read(page.id, key, todo, runs)); }
+    return 'reading';
+  },
+  async read(id, key, flats, runs) {
+    const page = App.doc?.pages.find((p) => p.id === id);
+    if (App.tool !== 'edit' || !page || this.key(page) !== key) { this.done.delete(key); return; }
+    clearTimeout(this.stop);
+    $('#reading').hidden = false;
+    let words = [];
+    try {
+      this.worker ||= await startOcr();
+      words = (await recognisePage(this.worker.worker, page)).filter((w) => {
+        const mid = { x: w.x + w.w / 2, y: w.y + w.h / 2, w: 0, h: 0 };
+        return flats.some((f) => overlaps(mid, f)) && !runs.some((r) => overlaps(mid, r));
+      });
+    } catch (e) { console.warn('Reading failed', e); toast('The words in this picture could not be read.', 'error'); }
+    $('#reading').hidden = true;
+    this.done.set(key, words);
+    this.stop = setTimeout(() => { this.worker?.end(); this.worker = null; }, 60000); // it uses a lot of memory
+    if (App.doc?.pages.includes(page) || pageById(id)) { Viewer.views.get(id).textFor = null; refresh(); }
+  },
+};
 
 /* ---------- words ---------- */
 /** Single words with their boxes, from the page text and from recognised scans. */
@@ -205,7 +254,7 @@ async function pageWords(page) {
       out.push({ str: m[0], x: r.x + x1, y: r.y, w: x2 - x1, h: r.h, size: r.size, base: r.base, bold, face });
     }
   }
-  if (page.ocr) for (const w of App.assets.get(page.ocr).words) if (!w.rot && !isWordCovered(page, w)) out.push({ ocr: true, str: w.t, x: w.x, y: w.y, w: w.w, h: w.h, size: w.h * 0.85, base: w.y + w.h * 0.8, bold: false, face: 'sans' });
+  for (const w of ocrWords(page)) if (!w.rot && !isWordCovered(page, w)) out.push({ ocr: true, str: w.t, x: w.x, y: w.y, w: w.w, h: w.h, size: w.h * 0.85, base: w.base ?? w.y + w.h * 0.8, bold: false, face: 'sans' });
   return out;
 }
 /** Words in reading order, grouped into lines. */
@@ -397,7 +446,7 @@ async function liftTable(page, v, t, at = null) {
 async function liftArea(page, v, area, kind) {
   if (kind === 'picture') {
     const under = [...(await pageGraphics(page)).images, ...page.items.filter((i) => i.type === 'image').map((i) => ({ ...i, density: App.assets.get(i.asset).w / i.w }))].filter((i) => overlaps(bounds(i), area));
-    return liftImage(page, v, { ...area, rot: 0, density: Math.max(3, ...under.map((i) => i.density)) });
+    return liftImage(page, v, { ...area, rot: 0, inside: true, density: Math.max(3, ...under.map((i) => i.density)) });
   }
   try { await liftTable(page, v, await tableInArea(page, area)); } catch (e) { toast(e.message, 'error'); }
 }
@@ -406,7 +455,9 @@ async function liftArea(page, v, area, kind) {
 async function liftImage(page, v, box) {
   await attempt('Getting the picture…', async () => {
     const scale = Math.min(clamp(box.density, 2, 8), 6000 / Math.max(page.w, page.h));
-    const full = await paintFlat(page, scale);
+    // An original picture goes underneath anything already changed; a part of one is taken as it looks now.
+    const full = box.inside ? await paintFlat(page, scale) : h('canvas');
+    if (!box.inside) await paintPage(page, full, scale, { forms: true });
     const vis = box.rot ? box : (() => { const x = Math.max(0, box.x), y = Math.max(0, box.y); return { x, y, w: Math.min(page.w, box.x + box.w) - x, h: Math.min(page.h, box.y + box.h) - y, rot: 0 }; })();
     const c = h('canvas', { width: Math.max(1, Math.round(vis.w * scale)), height: Math.max(1, Math.round(vis.h * scale)) }), g = c.getContext('2d');
     g.translate(c.width / 2, c.height / 2);
@@ -415,8 +466,16 @@ async function liftImage(page, v, box) {
     const png = await canvasBlob(c), jpg = await canvasBlob(c, 'image/jpeg', 0.95);
     const asset = await addImageAsset(png.size > 200000 && png.size > jpg.size * 1.6 ? jpg : png); // photos stay small, logos stay sharp
     const it = { id: uid(), type: 'image', asset, x: vis.x, y: vis.y, w: vis.w, h: vis.h, rot: Math.round(((vis.rot + 360) % 360) * 10) / 10, opacity: 1 };
+    const words = ocrWords(page);
     setTool('select');
     App.selected = it.id;
-    change(() => page.items.push(cover(vis, surroundColour(full, page, bounds(vis)), vis.rot ? 1.5 : 0.6), it));
+    change(() => {
+      const pair = [cover(vis, surroundColour(full, page, bounds(vis)), vis.rot ? 1.5 : 0.6), it];
+      if (box.inside) { // edited words on top of it stay on top
+        const above = page.items.filter((i) => i.type !== 'image' && i.type !== 'whiteout' && overlaps(bounds(i), bounds(vis)));
+        page.items = [...page.items.filter((i) => !above.includes(i)), ...pair, ...above];
+      } else page.items.unshift(...pair);
+      if (words.length) page.ocrFor = pictureLayout(page);
+    });
   });
 }
